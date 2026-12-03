@@ -1,0 +1,199 @@
+name: Build AutoHybrid Core (Win / Android / iOS)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_ios:
+        description: "Собрать .xcframework под iOS (тратит macOS-минуты в приватных репо)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------
+  # 1. WINDOWS (x64 CLI / Ядро)
+  # ---------------------------------------------------------
+  build-windows:
+    name: Windows (amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Windows binary
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          mkdir -p dist
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          go build \
+            -trimpath \
+            -ldflags="-s -w -X main.Version=${VERSION}" \
+            -o dist/autohybrid-windows-amd64.exe \
+            ./cmd/hybrid-cli
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: autohybrid-windows
+          path: dist/autohybrid-windows-amd64.exe
+          retention-days: 14
+
+  # ---------------------------------------------------------
+  # 2. ANDROID (.aar через gomobile)
+  # ---------------------------------------------------------
+  build-android:
+    name: Android (.aar)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Configure Android NDK & gomobile
+        run: |
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ]; then
+            echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
+          else
+            LATEST_NDK=$(ls -d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)
+            echo "ANDROID_NDK_HOME=${LATEST_NDK}" >> "$GITHUB_ENV"
+          fi
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+
+      - name: Build Android AAR
+        run: |
+          mkdir -p dist
+          # Требуется для работы gomobile bind в режиме Go Modules
+          go get golang.org/x/mobile/bind
+          gomobile init
+          # API 29 соответствует требованию VpnService / getConnectionOwnerUid
+          gomobile bind \
+            -v \
+            -target=android/arm64,android/arm \
+            -androidapi 29 \
+            -trimpath \
+            -ldflags="-s -w" \
+            -o dist/autohybrid-core.aar \
+            ./mobile
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: autohybrid-android
+          path: |
+            dist/autohybrid-core.aar
+            dist/autohybrid-core-sources.jar
+          retention-days: 14
+
+  # ---------------------------------------------------------
+  # 3. iOS (.xcframework через gomobile на облачном macOS)
+  # ---------------------------------------------------------
+  build-ios:
+    name: iOS (.xcframework)
+    runs-on: macos-latest
+    # Пропускаем дорогую macOS-сборку в PR, запускаем на main, тегах и вручную
+    if: >
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.build_ios)
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install gomobile
+        run: |
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+
+      - name: Build iOS XCFramework
+        run: |
+          mkdir -p dist
+          go get golang.org/x/mobile/bind
+          gomobile init
+          # -target=ios автоматически собирает срезы для реального iPhone (arm64) и симулятора
+          gomobile bind \
+            -v \
+            -target=ios \
+            -iosversion=15.0 \
+            -trimpath \
+            -ldflags="-s -w" \
+            -o dist/AutoHybridCore.xcframework \
+            ./mobile
+
+      - name: Archive XCFramework (preserving symlinks)
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            dist/AutoHybridCore.xcframework \
+            dist/AutoHybridCore.xcframework.zip
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: autohybrid-ios
+          path: dist/AutoHybridCore.xcframework.zip
+          retention-days: 14
+
+  # ---------------------------------------------------------
+  # 4. АВТОРЕЛИЗ ПРИ ПУШЕ ТЕГА (v0.1.0, v1.0.0 и т.д.)
+  # ---------------------------------------------------------
+  release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-android, build-ios]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: release-files
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-files/*
