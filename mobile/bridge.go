@@ -35,14 +35,18 @@ func (e *EngineController) StartHybrid(listenAddr, workerURL, vlessLink, tier2Pr
 		return err
 	}
 	e.tun = tun
-	e.eng = engine.New(engine.Config{
+	cfg := engine.Config{
 		ListenAddr:  listenAddr,
 		AutoPort:    true,
 		WorkerProxy: tun.WorkerProxyAddr(),
 		VlessProxy:  tun.VlessProxyAddr(),
 		Tier2Proxy:  tier2Proxy,
 		CachePath:   cachePath,
-	})
+	}
+	if tun.HasDirectWorker() {
+		cfg.WorkerDial = tun.DialWorker
+	}
+	e.eng = engine.New(cfg)
 	e.running = true
 	go func() {
 		_ = e.eng.Start()
