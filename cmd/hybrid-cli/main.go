@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/snertletv-max/autohybrid/core/engine"
+	"github.com/snertletv-max/autohybrid/core/tunnel"
 )
 
 //go:embed ui.html
@@ -22,6 +22,9 @@ var uiHTML []byte
 var Version = "dev"
 
 const uiAddr = "127.0.0.1:18490"
+
+// Если поднимете свой общий Worker для сборки по умолчанию — впишите его адрес сюда.
+const DefaultPublicWorkerURL = ""
 
 type AppConfig struct {
 	ListenAddr      string `json:"listen_addr"`
@@ -38,6 +41,8 @@ type App struct {
 	mu           sync.Mutex
 	cfgPath      string
 	cfg          AppConfig
+	tun          *tunnel.Manager
+	tunErr       string
 	eng          *engine.Engine
 	proxyEnabled bool
 }
@@ -47,7 +52,7 @@ func defaultConfig() AppConfig {
 		ListenAddr:      "127.0.0.1:10808",
 		AutoPort:        true,
 		AutoSystemProxy: true,
-		WorkerMode:      "public",
+		WorkerMode:      "custom",
 		CustomWorkerURL: "",
 		VlessLink:       "",
 		Tier2Proxy:      "",
@@ -71,6 +76,13 @@ func (a *App) saveConfigLocked() {
 	}
 }
 
+func (a *App) activeWorkerURL(cfg AppConfig) string {
+	if cfg.WorkerMode == "public" {
+		return DefaultPublicWorkerURL
+	}
+	return cfg.CustomWorkerURL
+}
+
 func (a *App) StartEngine() {
 	a.mu.Lock()
 	if a.eng != nil && a.eng.IsRunning() {
@@ -78,11 +90,24 @@ func (a *App) StartEngine() {
 		return
 	}
 	cfg := a.cfg
+	workerURL := a.activeWorkerURL(cfg)
+
+	tun, tunErr := tunnel.Start(workerURL, cfg.VlessLink)
+	a.tun = tun
+	if tunErr != nil {
+		a.tunErr = tunErr.Error()
+		log.Printf("[Kirill] Ошибка Tier 2: %v", tunErr)
+	} else {
+		a.tunErr = ""
+	}
+
 	eng := engine.New(engine.Config{
-		ListenAddr: cfg.ListenAddr,
-		AutoPort:   cfg.AutoPort,
-		Tier2Proxy: cfg.Tier2Proxy,
-		CachePath:  cfg.CacheFile,
+		ListenAddr:  cfg.ListenAddr,
+		AutoPort:    cfg.AutoPort,
+		WorkerProxy: tun.WorkerProxyAddr(),
+		VlessProxy:  tun.VlessProxyAddr(),
+		Tier2Proxy:  cfg.Tier2Proxy,
+		CachePath:   cfg.CacheFile,
 		OnReady: func(addr string) {
 			a.mu.Lock()
 			defer a.mu.Unlock()
@@ -105,6 +130,8 @@ func (a *App) StartEngine() {
 func (a *App) StopEngine() {
 	a.mu.Lock()
 	eng := a.eng
+	tun := a.tun
+	a.tun = nil
 	if a.proxyEnabled {
 		disableSystemProxy()
 		a.proxyEnabled = false
@@ -114,10 +141,12 @@ func (a *App) StopEngine() {
 	if eng != nil {
 		_ = eng.Stop()
 	}
+	if tun != nil {
+		tun.Close()
+	}
 }
 
 func main() {
-	// Если Kirill уже запущен — просто открываем его окно и выходим
 	uiLn, err := net.Listen("tcp", uiAddr)
 	if err != nil {
 		openAppWindow("http://" + uiAddr)
@@ -136,6 +165,8 @@ func main() {
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		app.mu.Lock()
 		eng := app.eng
+		tun := app.tun
+		tunErr := app.tunErr
 		cfg := app.cfg
 		sysProxy := app.proxyEnabled
 		app.mu.Unlock()
@@ -149,17 +180,33 @@ func main() {
 			logs = eng.GetLogs()
 		}
 
-		workerStatus := "Публичный (Этап Б)"
-		if cfg.WorkerMode == "custom" {
-			if cfg.CustomWorkerURL != "" {
-				workerStatus = "Свой сохранён"
-			} else {
-				workerStatus = "Не указан"
-			}
+		workerStatus := "Не задан"
+		workerActive := false
+		if tun != nil && tun.WorkerProxyAddr() != "" {
+			workerStatus = "Активен"
+			workerActive = true
+		} else if tun != nil && tun.WorkerError() != "" {
+			workerStatus = "Ошибка"
+		} else if cfg.WorkerMode == "public" && DefaultPublicWorkerURL == "" {
+			workerStatus = "Укажите свой"
 		}
+
 		vlessStatus := "Не задан"
-		if strings.HasPrefix(cfg.VlessLink, "vless://") {
-			vlessStatus = "Ключ сохранён"
+		vlessActive := false
+		if tun != nil && tun.VlessProxyAddr() != "" {
+			vlessStatus = "Активен"
+			vlessActive = true
+		} else if tun != nil && tun.VlessError() != "" {
+			vlessStatus = "Ошибка"
+		}
+
+		errText := tunErr
+		if tun != nil {
+			if tun.WorkerError() != "" {
+				errText = "Worker: " + tun.WorkerError()
+			} else if tun.VlessError() != "" {
+				errText = "VLESS: " + tun.VlessError()
+			}
 		}
 
 		resp := map[string]any{
@@ -169,7 +216,8 @@ func main() {
 			"sys_proxy":        sysProxy,
 			"worker_status":    workerStatus,
 			"vless_status":     vlessStatus,
-			"has_active_tier2": cfg.Tier2Proxy != "",
+			"tier2_error":      errText,
+			"has_active_tier2": workerActive || vlessActive || cfg.Tier2Proxy != "",
 			"logs":             logs,
 		}
 		w.Header().Set("Content-Type", "application/json")
