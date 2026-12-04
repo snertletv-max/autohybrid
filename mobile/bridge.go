@@ -4,6 +4,7 @@ import (
 	"runtime/debug"
 
 	"github.com/snertletv-max/autohybrid/core/engine"
+	"github.com/snertletv-max/autohybrid/core/tunnel"
 )
 
 type PlatformBridge interface {
@@ -12,6 +13,7 @@ type PlatformBridge interface {
 }
 
 type EngineController struct {
+	tun     *tunnel.Manager
 	eng     *engine.Engine
 	running bool
 }
@@ -24,10 +26,22 @@ func NewEngine(memoryLimitMB int64, bridge PlatformBridge) *EngineController {
 }
 
 func (e *EngineController) Start(listenAddr string, tier2Proxy string, cachePath string) error {
+	return e.StartHybrid(listenAddr, "", "", tier2Proxy, cachePath)
+}
+
+func (e *EngineController) StartHybrid(listenAddr, workerURL, vlessLink, tier2Proxy, cachePath string) error {
+	tun, err := tunnel.Start(workerURL, vlessLink)
+	if err != nil {
+		return err
+	}
+	e.tun = tun
 	e.eng = engine.New(engine.Config{
-		ListenAddr: listenAddr,
-		Tier2Proxy: tier2Proxy,
-		CachePath:  cachePath,
+		ListenAddr:  listenAddr,
+		AutoPort:    true,
+		WorkerProxy: tun.WorkerProxyAddr(),
+		VlessProxy:  tun.VlessProxyAddr(),
+		Tier2Proxy:  tier2Proxy,
+		CachePath:   cachePath,
 	})
 	e.running = true
 	go func() {
@@ -40,7 +54,11 @@ func (e *EngineController) Start(listenAddr string, tier2Proxy string, cachePath
 func (e *EngineController) Stop() error {
 	e.running = false
 	if e.eng != nil {
-		return e.eng.Stop()
+		_ = e.eng.Stop()
+	}
+	if e.tun != nil {
+		e.tun.Close()
+		e.tun = nil
 	}
 	return nil
 }
