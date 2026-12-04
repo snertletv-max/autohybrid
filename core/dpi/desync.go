@@ -4,16 +4,17 @@ import (
 	"encoding/binary"
 	"net"
 	"time"
+
+	"github.com/snertletv-max/autohybrid/core/sni"
 )
 
-// WriteFragmentedTLS делит TLS ClientHello на два валидных TLS-фрейма
-// и отправляет их отдельными TCP-сегментами, сбивая DPI-анализатор.
+// WriteFragmentedTLS дробит TLS ClientHello на несколько TLS-фреймов:
+// в самом начале заголовка и прямо внутри доменного имени SNI.
 func WriteFragmentedTLS(conn net.Conn, clientHello []byte) error {
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.SetNoDelay(true)
 	}
 
-	// Если это не TLS Handshake или пакет слишком короткий — отправляем как есть
 	if len(clientHello) < 10 || clientHello[0] != 0x16 {
 		_, err := conn.Write(clientHello)
 		return err
@@ -29,17 +30,36 @@ func WriteFragmentedTLS(conn net.Conn, clientHello []byte) error {
 	payload := clientHello[5 : 5+recordLen]
 	rest := clientHello[5+recordLen:]
 
-	// Режем payload на 2 части (2 байта в первом фрейме, остальное во втором)
-	splitPos := 2
-	part1 := buildTLSRecord(ver1, ver2, payload[:splitPos])
-	part2 := buildTLSRecord(ver1, ver2, payload[splitPos:])
-
-	if _, err := conn.Write(part1); err != nil {
-		return err
+	// Базовый разрез на 2-м байте + разрезы прямо внутри домена SNI
+	cuts := []int{2}
+	_, sniStart, sniEnd := sni.ExtractWithOffset(clientHello)
+	if sniStart >= 5 && sniEnd > sniStart && sniEnd-5 <= len(payload) {
+		sStart := sniStart - 5
+		sEnd := sniEnd - 5
+		candidates := []int{
+			sStart + 2,
+			sEnd - 10,
+			sEnd - 5,
+		}
+		for _, c := range candidates {
+			if c > sStart && c < sEnd && c > cuts[len(cuts)-1] {
+				cuts = append(cuts, c)
+			}
+		}
 	}
-	time.Sleep(15 * time.Millisecond)
 
-	if _, err := conn.Write(part2); err != nil {
+	prev := 0
+	for _, cut := range cuts {
+		part := buildTLSRecord(ver1, ver2, payload[prev:cut])
+		if _, err := conn.Write(part); err != nil {
+			return err
+		}
+		time.Sleep(5 * time.Millisecond)
+		prev = cut
+	}
+
+	lastPart := buildTLSRecord(ver1, ver2, payload[prev:])
+	if _, err := conn.Write(lastPart); err != nil {
 		return err
 	}
 	if len(rest) > 0 {
