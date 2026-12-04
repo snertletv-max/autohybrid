@@ -11,8 +11,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/snertletv-max/autohybrid/core/cache"
@@ -22,7 +24,6 @@ import (
 
 var errDialFailed = errors.New("tcp dial failed")
 
-// Домены с замедлением (throttling) — сразу пробуют Tier 1, минуя ложный Tier 0.
 var forceDPISuffixes = []string{
 	"youtube.com",
 	"googlevideo.com",
@@ -34,8 +35,6 @@ var forceDPISuffixes = []string{
 	"discordapp.com",
 }
 
-// Сервисы с зарубежным геоблоком или жёсткой блокировкой потоков —
-// при наличии Tier 2 сразу направляются через него.
 var forceTier2Suffixes = []string{
 	"googlevideo.com",
 	"gemini.google.com",
@@ -51,12 +50,19 @@ var forceTier2Suffixes = []string{
 	"tdesktop.com",
 }
 
-// Подсети дата-центров Telegram при подключении напрямую по IP.
 var forceTier2IPPrefixes = []string{
 	"149.154.",
 	"91.108.",
 	"91.105.192.",
 	"185.76.151.",
+}
+
+type LogEntry struct {
+	Time    string `json:"time"`
+	Domain  string `json:"domain"`
+	Tier    string `json:"tier"`
+	Success bool   `json:"success"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 type Config struct {
@@ -68,16 +74,82 @@ type Config struct {
 }
 
 type Engine struct {
-	cfg      Config
-	cache    *cache.Store
-	listener net.Listener
+	cfg        Config
+	cacheMu    sync.RWMutex
+	cache      *cache.Store
+	mu         sync.RWMutex
+	listener   net.Listener
+	actualAddr string
+	running    bool
+	logMu      sync.RWMutex
+	logs       []LogEntry
 }
 
 func New(cfg Config) *Engine {
 	return &Engine{
 		cfg:   cfg,
 		cache: cache.New(cfg.CachePath),
+		logs:  make([]LogEntry, 0, 100),
 	}
+}
+
+func (e *Engine) ActualAddr() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.actualAddr
+}
+
+func (e *Engine) IsRunning() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.running
+}
+
+func (e *Engine) addLog(domain, tier string, ok bool, detail string) {
+	entry := LogEntry{
+		Time:    time.Now().Format("15:04:05"),
+		Domain:  domain,
+		Tier:    tier,
+		Success: ok,
+		Detail:  detail,
+	}
+	e.logMu.Lock()
+	e.logs = append(e.logs, entry)
+	if len(e.logs) > 80 {
+		e.logs = e.logs[len(e.logs)-80:]
+	}
+	e.logMu.Unlock()
+}
+
+func (e *Engine) GetLogs() []LogEntry {
+	e.logMu.RLock()
+	defer e.logMu.RUnlock()
+	out := make([]LogEntry, len(e.logs))
+	for i := range e.logs {
+		out[i] = e.logs[len(e.logs)-1-i]
+	}
+	return out
+}
+
+func (e *Engine) ForceTier2(domain string) {
+	d := strings.TrimSpace(domain)
+	if d == "" {
+		return
+	}
+	e.cacheMu.RLock()
+	e.cache.Set(d, cache.TierTunnel)
+	e.cacheMu.RUnlock()
+	e.addLog(d, "Tier 2", true, "Добавлен в туннель вручную")
+}
+
+func (e *Engine) ClearCache() {
+	e.cacheMu.Lock()
+	if e.cfg.CachePath != "" {
+		_ = os.Remove(e.cfg.CachePath)
+	}
+	e.cache = cache.New(e.cfg.CachePath)
+	e.cacheMu.Unlock()
+	e.addLog("system", "INFO", true, "Кэш маршрутов очищен")
 }
 
 func (e *Engine) listen() (net.Listener, error) {
@@ -99,9 +171,6 @@ func (e *Engine) listen() (net.Listener, error) {
 		addr := net.JoinHostPort(host, strconv.Itoa(basePort+offset))
 		ln, err := net.Listen("tcp", addr)
 		if err == nil {
-			if offset > 0 {
-				log.Printf("[AutoHybrid] Порт %d занят, выбран свободный порт %d", basePort, basePort+offset)
-			}
 			return ln, nil
 		}
 		lastErr = err
@@ -114,12 +183,26 @@ func (e *Engine) Start() error {
 	if err != nil {
 		return err
 	}
-	e.listener = ln
 	actualAddr := ln.Addr().String()
-	log.Printf("[AutoHybrid] Прокси запущен на %s", actualAddr)
+
+	e.mu.Lock()
+	e.listener = ln
+	e.actualAddr = actualAddr
+	e.running = true
+	e.mu.Unlock()
+
+	log.Printf("[Kirill] Прокси запущен на %s", actualAddr)
+	e.addLog("system", "INFO", true, "Запущен на "+actualAddr)
 	if e.cfg.OnReady != nil {
 		e.cfg.OnReady(actualAddr)
 	}
+
+	defer func() {
+		e.mu.Lock()
+		e.running = false
+		e.actualAddr = ""
+		e.mu.Unlock()
+	}()
 
 	for {
 		conn, err := ln.Accept()
@@ -134,8 +217,14 @@ func (e *Engine) Start() error {
 }
 
 func (e *Engine) Stop() error {
-	if e.listener != nil {
-		return e.listener.Close()
+	e.mu.Lock()
+	ln := e.listener
+	e.listener = nil
+	e.running = false
+	e.actualAddr = ""
+	e.mu.Unlock()
+	if ln != nil {
+		return ln.Close()
 	}
 	return nil
 }
@@ -181,12 +270,13 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 
 	targetConn, serverHello, usedTier, err := e.connectWithEscalation(req.Host, hostOnly, domain, cacheKey, clientHello)
 	if err != nil {
-		log.Printf("[FAIL] %s -> %v", domain, err)
+		e.addLog(domain, "FAIL", false, err.Error())
 		return
 	}
 	defer targetConn.Close()
 
-	log.Printf("[Tier %d] %s", usedTier, domain)
+	tierLabel := fmt.Sprintf("Tier %d", usedTier)
+	e.addLog(domain, tierLabel, true, "")
 
 	if len(serverHello) > 0 {
 		if _, err := clientConn.Write(serverHello); err != nil {
@@ -253,15 +343,25 @@ func needsTier2(hostOnly, domain string) bool {
 	return false
 }
 
+func (e *Engine) cacheGet(key string) (cache.Tier, bool) {
+	e.cacheMu.RLock()
+	defer e.cacheMu.RUnlock()
+	return e.cache.Get(key)
+}
+
+func (e *Engine) cacheSet(key string, tier cache.Tier) {
+	e.cacheMu.RLock()
+	defer e.cacheMu.RUnlock()
+	e.cache.Set(key, tier)
+}
+
 func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
-	// 0. Домены с геоблоком, Telegram, WhatsApp и видео YouTube — сразу в Tier 2 (если настроен)
 	if needsTier2(hostOnly, domain) && e.cfg.Tier2Proxy != "" {
 		if conn, resp, err := e.tryTier(cache.TierTunnel, host, clientHello); err == nil {
 			return conn, resp, cache.TierTunnel, nil
 		}
 	}
 
-	// 1. Для доменов с замедлением сразу применяем Tier 1, минуя ложный Tier 0
 	if needsForcedDPI(domain) {
 		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
 			return conn, resp, cache.TierDPI, nil
@@ -271,36 +371,32 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 				return conn, resp, cache.TierTunnel, nil
 			}
 		}
-		return nil, nil, cache.TierDPI, errors.New("forced DPI failed")
+		return nil, nil, cache.TierDPI, errors.New("требуется Tier 2 (Worker или VLESS)")
 	}
 
-	// 2. Проверяем кэш
-	if tier, ok := e.cache.Get(cacheKey); ok {
+	if tier, ok := e.cacheGet(cacheKey); ok {
 		conn, resp, err := e.tryTier(tier, host, clientHello)
 		if err == nil {
 			return conn, resp, tier, nil
 		}
-		log.Printf("[CACHE MISS] %s (Tier %d перестал работать, перепроверяем...)", domain, tier)
 	}
 
-	// 3. Пробуем Tier 0 (Direct)
 	conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello)
 	if err == nil {
-		e.cache.Set(cacheKey, cache.TierDirect)
+		e.cacheSet(cacheKey, cache.TierDirect)
 		return conn, resp, cache.TierDirect, nil
 	}
 
-	// Если IP вообще не отвечает (dial timeout), Tier 1 пропускаем и идём сразу в Tier 2
 	if !errors.Is(err, errDialFailed) {
 		if conn, resp, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
-			e.cache.Set(cacheKey, cache.TierDPI)
+			e.cacheSet(cacheKey, cache.TierDPI)
 			return conn, resp, cache.TierDPI, nil
 		}
 	}
 
 	if e.cfg.Tier2Proxy != "" {
 		if conn, resp, err2 := e.tryTier(cache.TierTunnel, host, clientHello); err2 == nil {
-			e.cache.Set(cacheKey, cache.TierTunnel)
+			e.cacheSet(cacheKey, cache.TierTunnel)
 			return conn, resp, cache.TierTunnel, nil
 		}
 	}
