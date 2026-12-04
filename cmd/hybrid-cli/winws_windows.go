@@ -89,7 +89,34 @@ func triggerSelfReplaceAndRestart(exePath, newPath string) error {
 	return cmd.Start()
 }
 
-func (m *WinwsManager) ensureBinariesLocked() (string, error) {
+func buildExcludeFileContent(extraExcludes []string) string {
+	seen := make(map[string]bool)
+	var lines []string
+	for _, line := range strings.Split(defaultExcludeList, "\n") {
+		d := strings.ToLower(strings.TrimSpace(line))
+		if d != "" && !seen[d] {
+			seen[d] = true
+			lines = append(lines, d)
+		}
+	}
+	for _, raw := range extraExcludes {
+		d := strings.ToLower(strings.TrimSpace(raw))
+		d = strings.TrimPrefix(d, "https://")
+		d = strings.TrimPrefix(d, "http://")
+		if idx := strings.Index(d, "/"); idx != -1 {
+			d = d[:idx]
+		}
+		d = strings.TrimPrefix(d, "*.")
+		d = strings.TrimPrefix(d, ".")
+		if d != "" && !seen[d] {
+			seen[d] = true
+			lines = append(lines, d)
+		}
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func (m *WinwsManager) ensureBinariesLocked(extraExcludes []string) (string, error) {
 	base := os.Getenv("ProgramData")
 	if base == "" {
 		if exe, err := os.Executable(); err == nil {
@@ -139,13 +166,14 @@ func (m *WinwsManager) ensureBinariesLocked() (string, error) {
 		return "", errors.New("в этой сборке отсутствуют файлы winws.exe / WinDivert")
 	}
 
-	_ = os.WriteFile(filepath.Join(binDir, "exclude.txt"), []byte(defaultExcludeList), 0644)
+	excludeContent := buildExcludeFileContent(extraExcludes)
+	_ = os.WriteFile(filepath.Join(binDir, "exclude.txt"), []byte(excludeContent), 0644)
 
 	m.binDir = binDir
 	return binDir, nil
 }
 
-func (m *WinwsManager) Start(strat Strategy) error {
+func (m *WinwsManager) Start(strat Strategy, extraExcludes []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -156,7 +184,7 @@ func (m *WinwsManager) Start(strat Strategy) error {
 		return errors.New(m.lastErr)
 	}
 
-	binDir, err := m.ensureBinariesLocked()
+	binDir, err := m.ensureBinariesLocked(extraExcludes)
 	if err != nil {
 		m.lastErr = err.Error()
 		return err
@@ -271,7 +299,7 @@ func probeDirectBytes(targetURL string, minBytes int) (int, int64, error) {
 	return len(data), ms, fmt.Errorf("получено только %d байт", len(data))
 }
 
-func (m *WinwsManager) AutoSelect(strategies []Strategy) (Strategy, string, bool) {
+func (m *WinwsManager) AutoSelect(strategies []Strategy, extraExcludes []string) (Strategy, string, bool) {
 	m.mu.Lock()
 	if m.autoScanning {
 		m.mu.Unlock()
@@ -287,7 +315,7 @@ func (m *WinwsManager) AutoSelect(strategies []Strategy) (Strategy, string, bool
 	}()
 
 	if !isRunningAsAdmin() {
-		return Strategy{}, "Для автоподбора winws перезапустите Kirill от имени администратора.", false
+		return Strategy{}, "Для автоподбора Tier 2 (winws) перезапустите Kirill от имени администратора.", false
 	}
 
 	var report []string
@@ -296,46 +324,41 @@ func (m *WinwsManager) AutoSelect(strategies []Strategy) (Strategy, string, bool
 	bestMs := int64(1 << 60)
 
 	for _, s := range strategies {
-		if err := m.Start(s); err != nil {
+		if err := m.Start(s, extraExcludes); err != nil {
 			report = append(report, fmt.Sprintf("[FAIL] %s — не запустилась (%v)", s.Name, err))
 			continue
 		}
 		time.Sleep(450 * time.Millisecond)
 
-		var ytBytes, imgBytes, rtBytes, dcBytes int
-		var ytMs, imgMs, rtMs, dcMs int64
-		var ytErr, imgErr, rtErr, dcErr error
+		var ytBytes, imgBytes, dcBytes int
+		var ytMs, imgMs, dcMs int64
+		var ytErr, imgErr, dcErr error
 
 		var wg sync.WaitGroup
-		wg.Add(4)
+		wg.Add(3)
 		go func() { defer wg.Done(); ytBytes, ytMs, ytErr = probeDirectBytes("https://www.youtube.com/", 32768) }()
-		go func() { defer wg.Done(); imgBytes, imgMs, imgErr = probeDirectBytes("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", 10240) }()
-		go func() { defer wg.Done(); rtBytes, rtMs, rtErr = probeDirectBytes("https://rutracker.org/", 10240) }()
+		go func() {
+			defer wg.Done()
+			imgBytes, imgMs, imgErr = probeDirectBytes("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", 16384)
+		}()
 		go func() { defer wg.Done(); dcBytes, dcMs, dcErr = probeDirectBytes("https://discord.com/", 10240) }()
 		wg.Wait()
 
 		score := 0
 		totalMs := int64(0)
 
-		ytTag := fmt.Sprintf("YT:FAIL(%dB)", ytBytes)
+		ytTag := fmt.Sprintf("YouTube:FAIL(%dB)", ytBytes)
 		if ytErr == nil {
-			score += 1
-			totalMs += ytMs
-			ytTag = fmt.Sprintf("YT:OK(%dмс)", ytMs)
-		}
-
-		imgTag := fmt.Sprintf("Media:FAIL(%dB)", imgBytes)
-		if imgErr == nil {
-			score += 1
-			totalMs += imgMs
-			imgTag = fmt.Sprintf("Media:OK(%dмс)", imgMs)
-		}
-
-		rtTag := fmt.Sprintf("RuTracker:FAIL(%dB)", rtBytes)
-		if rtErr == nil {
 			score += 2
-			totalMs += rtMs
-			rtTag = fmt.Sprintf("RuTracker:OK(%dмс)", rtMs)
+			totalMs += ytMs
+			ytTag = fmt.Sprintf("YouTube:OK(%dмс)", ytMs)
+		}
+
+		imgTag := fmt.Sprintf("Media>16K:FAIL(%dB)", imgBytes)
+		if imgErr == nil {
+			score += 2
+			totalMs += imgMs
+			imgTag = fmt.Sprintf("Media>16K:OK(%dмс)", imgMs)
 		}
 
 		dcTag := fmt.Sprintf("Discord:FAIL(%dB)", dcBytes)
@@ -345,26 +368,26 @@ func (m *WinwsManager) AutoSelect(strategies []Strategy) (Strategy, string, bool
 			dcTag = fmt.Sprintf("Discord:OK(%dмс)", dcMs)
 		}
 
-		report = append(report, fmt.Sprintf("[%d/5] %s -> %s | %s | %s | %s", score, s.Name, ytTag, imgTag, rtTag, dcTag))
+		report = append(report, fmt.Sprintf("[%d/5] %s -> %s | %s | %s", score, s.Name, ytTag, imgTag, dcTag))
 
 		if score > bestScore || (score == bestScore && score > 0 && totalMs < bestMs) {
 			bestScore = score
 			bestMs = totalMs
 			best = s
 		}
-		if score == 5 && totalMs < 3500 {
-			report = append(report, fmt.Sprintf("\nВыбрана быстрая оптимальная стратегия: %s (%d мс)", s.Name, totalMs))
+		if score == 5 && totalMs < 2500 {
+			report = append(report, fmt.Sprintf("\nВыбрана оптимальная стратегия Tier 2: %s (%d мс)", s.Name, totalMs))
 			return s, strings.Join(report, "\n"), true
 		}
 	}
 
 	if bestScore > 0 {
-		_ = m.Start(best)
-		report = append(report, fmt.Sprintf("\nВыбрана лучшая стратегия (%d/5): %s", bestScore, best.Name))
+		_ = m.Start(best, extraExcludes)
+		report = append(report, fmt.Sprintf("\nВыбрана лучшая стратегия Tier 2 (%d/5): %s", bestScore, best.Name))
 		return best, strings.Join(report, "\n"), true
 	}
 
 	m.Stop()
-	report = append(report, "\nНи одна из стратегий не пробила ТСПУ. Проверьте антивирус или подключите VLESS (Tier 2b).")
+	report = append(report, "\nНи одна из стратегий Tier 2 не пробила ТСПУ. Проверьте антивирус или подключите VLESS (Tier 4).")
 	return Strategy{}, strings.Join(report, "\n"), false
 }
