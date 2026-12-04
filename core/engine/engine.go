@@ -137,6 +137,8 @@ type Engine struct {
 	cache      *cache.Store
 	dpiPrefMu  sync.RWMutex
 	dpiPref    map[string]int
+	deadIPMu   sync.RWMutex
+	deadIP     map[string]time.Time
 	mu         sync.RWMutex
 	listener   net.Listener
 	actualAddr string
@@ -150,6 +152,7 @@ func New(cfg Config) *Engine {
 		cfg:     cfg,
 		cache:   cache.New(cfg.CachePath),
 		dpiPref: make(map[string]int),
+		deadIP:  make(map[string]time.Time),
 		logs:    make([]LogEntry, 0, 100),
 	}
 }
@@ -222,6 +225,10 @@ func (e *Engine) ClearCache() {
 	e.dpiPrefMu.Lock()
 	e.dpiPref = make(map[string]int)
 	e.dpiPrefMu.Unlock()
+
+	e.deadIPMu.Lock()
+	e.deadIP = make(map[string]time.Time)
+	e.deadIPMu.Unlock()
 
 	e.addLog("system", "INFO", true, "Кэш маршрутов очищен")
 }
@@ -511,6 +518,19 @@ func (e *Engine) cacheSet(key string, tier cache.Tier) {
 	e.cache.Set(key, tier)
 }
 
+func (e *Engine) isDeadIP(host string) bool {
+	e.deadIPMu.RLock()
+	until, ok := e.deadIP[host]
+	e.deadIPMu.RUnlock()
+	return ok && time.Now().Before(until)
+}
+
+func (e *Engine) markDeadIP(host string) {
+	e.deadIPMu.Lock()
+	e.deadIP[host] = time.Now().Add(20 * time.Second)
+	e.deadIPMu.Unlock()
+}
+
 func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
 	// 1. Служебные домены Cloudflare — всегда напрямую (или через Tier 4 VLESS)
 	if matchesSuffix(domain, forceDirectSuffixes) {
@@ -525,17 +545,26 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierDirect, errors.New("ошибка прямого доступа к Cloudflare")
 	}
 
-	// 2. Tier 1 (RuTracker и домены списка Tier 1) — строго через быстрый TLS-разрез (desync.go), резерв Tier 4 VLESS
+	// 2. Tier 1 (RuTracker и домены списка Tier 1) — 5 стратегий TLS/TCP-разреза, резерв Tier 4 VLESS
 	if e.isTier1Domain(domain) {
-		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
+		if e.isDeadIP(host) && e.vlessOrFallbackAddr() == "" {
+			return nil, nil, cache.TierDPI, errors.New("IP-блок (TCP таймаут) — требуется Tier 4 (VLESS)")
+		}
+
+		conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello)
+		if err == nil {
 			return conn, resp, cache.TierDPI, nil
 		}
 		if e.vlessOrFallbackAddr() != "" {
-			if conn, resp, err := e.tryTier(cache.TierVless, host, clientHello); err == nil {
-				return conn, resp, cache.TierVless, nil
+			if c4, r4, err4 := e.tryTier(cache.TierVless, host, clientHello); err4 == nil {
+				return c4, r4, cache.TierVless, nil
 			}
 		}
-		return nil, nil, cache.TierDPI, errors.New("Tier 1 не прошёл — проверьте настройки или подключите Tier 4")
+		if errors.Is(err, errDialFailed) {
+			e.markDeadIP(host)
+			return nil, nil, cache.TierDPI, errors.New("IP-блок (TCP таймаут) — требуется Tier 4 (VLESS)")
+		}
+		return nil, nil, cache.TierDPI, fmt.Errorf("Tier 1 DPI-сброс (%v) — нужен Tier 4 (VLESS)", err)
 	}
 
 	// 3. Tier 2 (YouTube, Discord) — если запрос пришёл в прокси, не пускаем его в VLESS, пока работает winws
@@ -618,7 +647,7 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 
 	switch tier {
 	case cache.TierDirect:
-		conn, err := net.DialTimeout("tcp", host, 3500*time.Millisecond)
+		conn, err := net.DialTimeout("tcp", host, 3000*time.Millisecond)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
 		}
@@ -626,31 +655,35 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 			conn.Close()
 			return nil, nil, err
 		}
-		return readServerHello(conn, 3500*time.Millisecond, expectTLS)
+		return readServerHello(conn, 3000*time.Millisecond, expectTLS)
 
 	case cache.TierDPI:
-		// Первым идёт быстрый разрез на 2 байта (WriteTLSRecordSplit2), без потери 2.5 сек на откате
 		strategies := []func(net.Conn, []byte) error{
 			dpi.WriteTLSRecordSplit2,
+			dpi.WriteTCPSplitSNI,
+			dpi.WriteTCPSplitMulti,
 			dpi.WriteTLSRecordSplitSNI,
 			dpi.WriteSimpleSplitTLS,
 		}
 
-		order := []int{0, 1, 2}
+		order := make([]int, 0, len(strategies))
 		e.dpiPrefMu.RLock()
-		if pref, ok := e.dpiPref[host]; ok && pref > 0 && pref < len(strategies) {
-			order = []int{pref}
-			for i := range strategies {
-				if i != pref {
-					order = append(order, i)
-				}
-			}
-		}
+		pref, hasPref := e.dpiPref[host]
 		e.dpiPrefMu.RUnlock()
+
+		if hasPref && pref >= 0 && pref < len(strategies) {
+			order = append(order, pref)
+		}
+		for i := range strategies {
+			if hasPref && i == pref {
+				continue
+			}
+			order = append(order, i)
+		}
 
 		var lastErr error
 		for _, idx := range order {
-			conn, err := net.DialTimeout("tcp", host, 2000*time.Millisecond)
+			conn, err := net.DialTimeout("tcp", host, 1500*time.Millisecond)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
 			}
@@ -659,7 +692,7 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 				lastErr = werr
 				continue
 			}
-			c, resp, rerr := readServerHello(conn, 1800*time.Millisecond, expectTLS)
+			c, resp, rerr := readServerHello(conn, 1200*time.Millisecond, expectTLS)
 			if rerr == nil {
 				e.dpiPrefMu.Lock()
 				e.dpiPref[host] = idx
