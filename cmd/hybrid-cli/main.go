@@ -261,9 +261,12 @@ func (a *App) StartEngine() {
 		OnReady: func(addr string) {
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			if a.cfg.AutoSystemProxy {
+			if needSysProxy {
 				enableSystemProxy(addr)
 				a.proxyEnabled = true
+			} else {
+				disableSystemProxy()
+				a.proxyEnabled = false
 			}
 		},
 	}
