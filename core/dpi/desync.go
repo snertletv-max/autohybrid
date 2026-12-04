@@ -8,8 +8,66 @@ import (
 	"github.com/snertletv-max/autohybrid/core/sni"
 )
 
-// WriteTLSRecordSplitSNI делит TLS ClientHello на 2 валидные TLS-записи ровно внутри имени SNI
-// (4-байтовый заголовок Handshake остаётся целым в первой записи).
+// WriteTCPSplitSNI делит нетронутый TLS ClientHello на 2 TCP-сегмента ровно посередине имени SNI.
+// Заголовок TLS не изменяется, поэтому метод совместим со всеми серверами и CDN.
+func WriteTCPSplitSNI(conn net.Conn, clientHello []byte) error {
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		_ = tcpConn.SetNoDelay(true)
+	}
+	if len(clientHello) < 10 {
+		_, err := conn.Write(clientHello)
+		return err
+	}
+
+	_, sniStart, sniEnd := sni.ExtractWithOffset(clientHello)
+	cut := len(clientHello) / 2
+	if sniStart > 5 && sniEnd > sniStart+2 && sniEnd <= len(clientHello) {
+		cut = (sniStart + sniEnd) / 2
+	}
+	if cut <= 1 || cut >= len(clientHello) {
+		cut = 2
+	}
+
+	if _, err := conn.Write(clientHello[:cut]); err != nil {
+		return err
+	}
+	time.Sleep(12 * time.Millisecond)
+	_, err := conn.Write(clientHello[cut:])
+	return err
+}
+
+// WriteTCPSplitMulti отправляет нетронутый ClientHello тремя TCP-сегментами (1 байт + до середины SNI + хвост).
+func WriteTCPSplitMulti(conn net.Conn, clientHello []byte) error {
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		_ = tcpConn.SetNoDelay(true)
+	}
+	if len(clientHello) < 12 {
+		_, err := conn.Write(clientHello)
+		return err
+	}
+
+	_, sniStart, sniEnd := sni.ExtractWithOffset(clientHello)
+	cut := len(clientHello) / 2
+	if sniStart > 5 && sniEnd > sniStart+2 && sniEnd <= len(clientHello) {
+		cut = (sniStart + sniEnd) / 2
+	}
+	if cut <= 2 || cut >= len(clientHello) {
+		cut = len(clientHello) / 2
+	}
+
+	if _, err := conn.Write(clientHello[:1]); err != nil {
+		return err
+	}
+	time.Sleep(6 * time.Millisecond)
+	if _, err := conn.Write(clientHello[1:cut]); err != nil {
+		return err
+	}
+	time.Sleep(10 * time.Millisecond)
+	_, err := conn.Write(clientHello[cut:])
+	return err
+}
+
+// WriteTLSRecordSplitSNI делит TLS ClientHello на 2 валидные TLS-записи ровно внутри имени SNI.
 func WriteTLSRecordSplitSNI(conn net.Conn, clientHello []byte) error {
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.SetNoDelay(true)
@@ -55,7 +113,7 @@ func WriteTLSRecordSplitSNI(conn net.Conn, clientHello []byte) error {
 	return nil
 }
 
-// WriteTLSRecordSplit2 делит TLS-запись на 2 части на 2-м байте (проверенный вариант для RuTracker).
+// WriteTLSRecordSplit2 делит TLS-запись на 2 части на 2-м байте.
 func WriteTLSRecordSplit2(conn net.Conn, clientHello []byte) error {
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.SetNoDelay(true)
@@ -91,7 +149,7 @@ func WriteTLSRecordSplit2(conn net.Conn, clientHello []byte) error {
 	return nil
 }
 
-// WriteSimpleSplitTLS отправляет нетронутый ClientHello двумя TCP-сегментами.
+// WriteSimpleSplitTLS отправляет нетронутый ClientHello двумя TCP-сегментами (2 байта + хвост).
 func WriteSimpleSplitTLS(conn net.Conn, clientHello []byte) error {
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.SetNoDelay(true)
