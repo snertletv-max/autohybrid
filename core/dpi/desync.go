@@ -8,48 +8,9 @@ import (
 	"github.com/snertletv-max/autohybrid/core/sni"
 )
 
-// WriteSimpleSplitTLS отправляет нетронутый TLS ClientHello двумя TCP-пакетами (разрез на 2-м байте).
-// Полностью валидно для всех TLS-серверов, включая RuTracker и Cloudflare.
-func WriteSimpleSplitTLS(conn net.Conn, clientHello []byte) error {
-	if tcpConn, ok := conn.(*net.TCPConn); ok {
-		_ = tcpConn.SetNoDelay(true)
-	}
-	if len(clientHello) < 10 {
-		_, err := conn.Write(clientHello)
-		return err
-	}
-
-	if _, err := conn.Write(clientHello[:2]); err != nil {
-		return err
-	}
-	time.Sleep(15 * time.Millisecond)
-
-	_, err := conn.Write(clientHello[2:])
-	return err
-}
-
-// WriteTCPSplitSNI режет TCP-поток ровно посередине доменного имени SNI, не меняя структуру TLS-записи.
-func WriteTCPSplitSNI(conn net.Conn, clientHello []byte) error {
-	if tcpConn, ok := conn.(*net.TCPConn); ok {
-		_ = tcpConn.SetNoDelay(true)
-	}
-	_, sniStart, sniEnd := sni.ExtractWithOffset(clientHello)
-	if sniStart <= 0 || sniEnd <= sniStart+1 || sniEnd > len(clientHello) {
-		return WriteSimpleSplitTLS(conn, clientHello)
-	}
-
-	mid := (sniStart + sniEnd) / 2
-	if _, err := conn.Write(clientHello[:mid]); err != nil {
-		return err
-	}
-	time.Sleep(15 * time.Millisecond)
-
-	_, err := conn.Write(clientHello[mid:])
-	return err
-}
-
-// WriteFragmentedTLS делит TLS-запись строго внутри SNI (после 4-байтового заголовка Handshake).
-func WriteFragmentedTLS(conn net.Conn, clientHello []byte) error {
+// WriteTLSRecordSplitSNI делит TLS ClientHello на 2 валидные TLS-записи ровно внутри имени SNI
+// (4-байтовый заголовок Handshake остаётся целым в первой записи).
+func WriteTLSRecordSplitSNI(conn net.Conn, clientHello []byte) error {
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.SetNoDelay(true)
 	}
@@ -71,10 +32,10 @@ func WriteFragmentedTLS(conn net.Conn, clientHello []byte) error {
 	_, sniStart, sniEnd := sni.ExtractWithOffset(clientHello)
 	cut := len(payload) / 2
 	if sniStart >= 15 && sniEnd > sniStart+2 && sniEnd-5 <= len(payload) {
-		cut = (sniStart - 5) + 2
+		cut = ((sniStart - 5) + (sniEnd - 5)) / 2
 	}
 	if cut < 10 || cut >= len(payload) {
-		return WriteSimpleSplitTLS(conn, clientHello)
+		return WriteTLSRecordSplit2(conn, clientHello)
 	}
 
 	part1 := buildTLSRecord(ver1, ver2, payload[:cut])
@@ -83,7 +44,7 @@ func WriteFragmentedTLS(conn net.Conn, clientHello []byte) error {
 	if _, err := conn.Write(part1); err != nil {
 		return err
 	}
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(12 * time.Millisecond)
 	if _, err := conn.Write(part2); err != nil {
 		return err
 	}
@@ -92,6 +53,60 @@ func WriteFragmentedTLS(conn net.Conn, clientHello []byte) error {
 		return err
 	}
 	return nil
+}
+
+// WriteTLSRecordSplit2 делит TLS-запись на 2 части на 2-м байте (проверенный вариант для RuTracker).
+func WriteTLSRecordSplit2(conn net.Conn, clientHello []byte) error {
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		_ = tcpConn.SetNoDelay(true)
+	}
+	if len(clientHello) < 10 || clientHello[0] != 0x16 {
+		_, err := conn.Write(clientHello)
+		return err
+	}
+	recordLen := int(binary.BigEndian.Uint16(clientHello[3:5]))
+	if len(clientHello) < 5+recordLen || recordLen < 4 {
+		_, err := conn.Write(clientHello)
+		return err
+	}
+
+	ver1, ver2 := clientHello[1], clientHello[2]
+	payload := clientHello[5 : 5+recordLen]
+	rest := clientHello[5+recordLen:]
+
+	part1 := buildTLSRecord(ver1, ver2, payload[:2])
+	part2 := buildTLSRecord(ver1, ver2, payload[2:])
+
+	if _, err := conn.Write(part1); err != nil {
+		return err
+	}
+	time.Sleep(15 * time.Millisecond)
+	if _, err := conn.Write(part2); err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		_, err := conn.Write(rest)
+		return err
+	}
+	return nil
+}
+
+// WriteSimpleSplitTLS отправляет нетронутый ClientHello двумя TCP-сегментами.
+func WriteSimpleSplitTLS(conn net.Conn, clientHello []byte) error {
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		_ = tcpConn.SetNoDelay(true)
+	}
+	if len(clientHello) < 10 {
+		_, err := conn.Write(clientHello)
+		return err
+	}
+
+	if _, err := conn.Write(clientHello[:2]); err != nil {
+		return err
+	}
+	time.Sleep(15 * time.Millisecond)
+	_, err := conn.Write(clientHello[2:])
+	return err
 }
 
 func buildTLSRecord(ver1, ver2 byte, payload []byte) []byte {
