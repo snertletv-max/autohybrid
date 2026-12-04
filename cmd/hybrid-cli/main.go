@@ -1,13 +1,18 @@
 package main
 
 import (
+	"crypto/rand"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -23,7 +28,7 @@ var Version = "dev"
 
 const uiAddr = "127.0.0.1:18490"
 
-// Если поднимете свой общий Worker для сборки по умолчанию — впишите его адрес сюда.
+// Если поднимете общий Worker для сборки по умолчанию — впишите его адрес сюда.
 const DefaultPublicWorkerURL = ""
 
 type AppConfig struct {
@@ -32,6 +37,8 @@ type AppConfig struct {
 	AutoSystemProxy bool   `json:"auto_system_proxy"`
 	WorkerMode      string `json:"worker_mode"`
 	CustomWorkerURL string `json:"custom_worker_url"`
+	WorkerUUID      string `json:"worker_uuid"`
+	WorkerPath      string `json:"worker_path"`
 	VlessLink       string `json:"vless_link"`
 	Tier2Proxy      string `json:"tier2_proxy"`
 	CacheFile       string `json:"cache_file"`
@@ -47,6 +54,38 @@ type App struct {
 	proxyEnabled bool
 }
 
+func generateUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func generateSecretPath() string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return "/ws-" + hex.EncodeToString(b[:])
+}
+
+func ensureWorkerCredentials(cfg *AppConfig) bool {
+	changed := false
+	cfg.WorkerUUID = strings.TrimSpace(cfg.WorkerUUID)
+	cfg.WorkerPath = strings.TrimSpace(cfg.WorkerPath)
+	if cfg.WorkerUUID == "" {
+		cfg.WorkerUUID = generateUUID()
+		changed = true
+	}
+	if cfg.WorkerPath == "" {
+		cfg.WorkerPath = generateSecretPath()
+		changed = true
+	} else if !strings.HasPrefix(cfg.WorkerPath, "/") {
+		cfg.WorkerPath = "/" + cfg.WorkerPath
+		changed = true
+	}
+	return changed
+}
+
 func defaultConfig() AppConfig {
 	return AppConfig{
 		ListenAddr:      "127.0.0.1:10808",
@@ -54,6 +93,8 @@ func defaultConfig() AppConfig {
 		AutoSystemProxy: true,
 		WorkerMode:      "custom",
 		CustomWorkerURL: "",
+		WorkerUUID:      generateUUID(),
+		WorkerPath:      generateSecretPath(),
 		VlessLink:       "",
 		Tier2Proxy:      "",
 		CacheFile:       "routes.json",
@@ -63,7 +104,15 @@ func defaultConfig() AppConfig {
 func newApp(cfgPath string) *App {
 	cfg := defaultConfig()
 	if data, err := os.ReadFile(cfgPath); err == nil {
+		// Сбрасываем сгенерированные значения перед чтением, чтобы проверить наличие в файле
+		cfg.WorkerUUID = ""
+		cfg.WorkerPath = ""
 		_ = json.Unmarshal(data, &cfg)
+		if ensureWorkerCredentials(&cfg) {
+			if out, merr := json.MarshalIndent(cfg, "", "  "); merr == nil {
+				_ = os.WriteFile(cfgPath, out, 0644)
+			}
+		}
 	} else if out, err := json.MarshalIndent(cfg, "", "  "); err == nil {
 		_ = os.WriteFile(cfgPath, out, 0644)
 	}
@@ -80,7 +129,37 @@ func (a *App) activeWorkerURL(cfg AppConfig) string {
 	if cfg.WorkerMode == "public" {
 		return DefaultPublicWorkerURL
 	}
-	return cfg.CustomWorkerURL
+	raw := strings.TrimSpace(cfg.CustomWorkerURL)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "vless://") {
+		return raw
+	}
+
+	normalized := raw
+	if !strings.Contains(normalized, "://") {
+		normalized = "https://" + normalized
+	}
+	u, err := url.Parse(normalized)
+	if err != nil {
+		return raw
+	}
+
+	// Подставляем секретный путь и личный UUID, если они не заданы вручную в URL
+	if (u.Path == "" || u.Path == "/") && cfg.WorkerPath != "" {
+		p := cfg.WorkerPath
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
+		u.Path = p
+	}
+	q := u.Query()
+	if q.Get("uuid") == "" && cfg.WorkerUUID != "" {
+		q.Set("uuid", cfg.WorkerUUID)
+		u.RawQuery = q.Encode()
+	}
+	return u.String()
 }
 
 func (a *App) StartEngine() {
@@ -224,6 +303,18 @@ func main() {
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 
+	mux.HandleFunc("/api/worker/generate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"worker_uuid": generateUUID(),
+			"worker_path": generateSecretPath(),
+		})
+	})
+
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			app.mu.Lock()
@@ -237,6 +328,8 @@ func main() {
 			var in struct {
 				WorkerMode      string `json:"worker_mode"`
 				CustomWorkerURL string `json:"custom_worker_url"`
+				WorkerUUID      string `json:"worker_uuid"`
+				WorkerPath      string `json:"worker_path"`
 				VlessLink       string `json:"vless_link"`
 				Tier2Proxy      string `json:"tier2_proxy"`
 				AutoSystemProxy bool   `json:"auto_system_proxy"`
@@ -250,6 +343,17 @@ func main() {
 			wasRunning := app.eng != nil && app.eng.IsRunning()
 			app.cfg.WorkerMode = in.WorkerMode
 			app.cfg.CustomWorkerURL = in.CustomWorkerURL
+			if strings.TrimSpace(in.WorkerUUID) != "" {
+				app.cfg.WorkerUUID = strings.TrimSpace(in.WorkerUUID)
+			}
+			if strings.TrimSpace(in.WorkerPath) != "" {
+				p := strings.TrimSpace(in.WorkerPath)
+				if !strings.HasPrefix(p, "/") {
+					p = "/" + p
+				}
+				app.cfg.WorkerPath = p
+			}
+			ensureWorkerCredentials(&app.cfg)
 			app.cfg.VlessLink = in.VlessLink
 			app.cfg.Tier2Proxy = in.Tier2Proxy
 			app.cfg.AutoSystemProxy = in.AutoSystemProxy
