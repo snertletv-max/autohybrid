@@ -69,9 +69,14 @@ func (c *WorkerClient) Dial(targetAddr string) (net.Conn, error) {
 	q.Set("host", targetHost)
 	q.Set("port", targetPort)
 
+	urlHost := c.host
+	if c.port != "443" {
+		urlHost = net.JoinHostPort(c.host, c.port)
+	}
+
 	wsURL := url.URL{
 		Scheme:   "wss",
-		Host:     net.JoinHostPort(c.host, c.port),
+		Host:     urlHost,
 		Path:     c.secretPath,
 		RawQuery: q.Encode(),
 	}
@@ -81,6 +86,8 @@ func (c *WorkerClient) Dial(targetAddr string) (net.Conn, error) {
 		HandshakeTimeout: 6 * time.Second,
 		TLSClientConfig: &tls.Config{
 			ServerName: c.host,
+			MinVersion: tls.VersionTLS12,
+			NextProtos: []string{"http/1.1"},
 		},
 		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			dialAddr := addr
@@ -104,9 +111,9 @@ func (c *WorkerClient) Dial(targetAddr string) (net.Conn, error) {
 	ws, resp, err := dialer.Dial(wsURL.String(), headers)
 	if err != nil {
 		if resp != nil {
-			return nil, fmt.Errorf("worker ответил HTTP %d (проверьте код, UUID и путь в Cloudflare)", resp.StatusCode)
+			return nil, fmt.Errorf("ws-dial к Worker: HTTP %d (проверьте код, UUID и путь в Cloudflare)", resp.StatusCode)
 		}
-		return nil, err
+		return nil, fmt.Errorf("ws-dial к Worker: %w", err)
 	}
 
 	return &wsNetConn{ws: ws}, nil
