@@ -36,76 +36,133 @@ type UpdateManifest struct {
 }
 
 type UpdateCheckResult struct {
-	CheckedAt         string     `json:"checked_at"`
-	Error             string     `json:"error,omitempty"`
-	AppUpdateAvail    bool       `json:"app_update_avail"`
-	RemoteAppVersion  string     `json:"remote_app_version,omitempty"`
-	DownloadURL       string     `json:"download_url,omitempty"`
-	Changelog         string     `json:"changelog,omitempty"`
-	StratUpdateAvail  bool       `json:"strat_update_avail"`
-	RemoteStratVer    int        `json:"remote_strat_ver,omitempty"`
-	RemoteStrategies  []Strategy `json:"-"`
-	RemoteStratCount  int        `json:"remote_strat_count,omitempty"`
+	CheckedAt        string     `json:"checked_at"`
+	Error            string     `json:"error,omitempty"`
+	AppUpdateAvail   bool       `json:"app_update_avail"`
+	RemoteAppVersion string     `json:"remote_app_version,omitempty"`
+	DownloadURL      string     `json:"download_url,omitempty"`
+	Changelog        string     `json:"changelog,omitempty"`
+	StratUpdateAvail bool       `json:"strat_update_avail"`
+	RemoteStratVer   int        `json:"remote_strat_ver,omitempty"`
+	RemoteStrategies []Strategy `json:"-"`
+	RemoteStratCount int        `json:"remote_strat_count,omitempty"`
+}
+
+func withCommonUDP(tcpArgs ...string) []string {
+	base := []string{
+		"--wf-tcp=80,443,8443", "--wf-udp=443,50000-50100",
+		"--filter-udp=443", "--hostlist-exclude={BIN}/exclude.txt",
+		"--dpi-desync=fake", "--dpi-desync-repeats=6",
+		"--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
+		"--filter-udp=50000-50100", "--filter-l7=discord,stun",
+		"--dpi-desync=fake", "--dpi-desync-repeats=6", "--new",
+	}
+	return append(base, tcpArgs...)
 }
 
 func defaultStrategyPack() StrategyPack {
 	return StrategyPack{
-		Version: 1,
+		Version: 2,
 		Strategies: []Strategy{
 			{
-				ID:   "alt-fake-multisplit-badseq",
-				Name: "1. Универсальная (Fake + Multisplit + BadSeq)",
-				Args: []string{
-					"--wf-tcp=80,443", "--wf-udp=443",
-					"--filter-udp=443", "--dpi-desync=fake", "--dpi-desync-repeats=6", "--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
-					"--filter-tcp=80", "--dpi-desync=fake,multisplit", "--dpi-desync-autottl=2", "--dpi-desync-fooling=md5sig", "--new",
-					"--filter-tcp=443", "--dpi-desync=fake,multisplit", "--dpi-desync-split-seqovl=652", "--dpi-desync-split-pos=2", "--dpi-desync-fooling=badseq", "--dpi-desync-repeats=6", "--dpi-desync-fake-tls={BIN}/tls_clienthello_www_google_com.bin",
-				},
+				ID:   "hostfakesplit-ts",
+				Name: "1. HostFakeSplit + TS/MD5Sig (быстрый старт YouTube/RuTracker)",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=hostfakesplit", "--dpi-desync-repeats=4",
+					"--dpi-desync-fooling=ts,md5sig", "--dpi-desync-hostfakesplit-mod=host=ozon.ru",
+				),
 			},
 			{
-				ID:   "alt-fake-multidisorder-autottl",
-				Name: "2. Агрессивная (Fake + Multidisorder + AutoTTL)",
-				Args: []string{
-					"--wf-tcp=80,443", "--wf-udp=443",
-					"--filter-udp=443", "--dpi-desync=fake", "--dpi-desync-repeats=6", "--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
-					"--filter-tcp=443", "--dpi-desync=fake,multidisorder", "--dpi-desync-split-pos=1,midsld", "--dpi-desync-repeats=6", "--dpi-desync-fooling=badseq,md5sig", "--dpi-desync-fake-tls={BIN}/tls_clienthello_www_google_com.bin",
-				},
+				ID:   "hostfakesplit-badseq",
+				Name: "2. HostFakeSplit + BadSeq=2 (оптимально для Cloudflare/RuTracker)",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=hostfakesplit", "--dpi-desync-repeats=4",
+					"--dpi-desync-fooling=badseq", "--dpi-desync-badseq-increment=2",
+					"--dpi-desync-hostfakesplit-mod=host=ozon.ru",
+				),
 			},
 			{
-				ID:   "alt-fakedsplit-ts",
-				Name: "3. Мягкая (FakedSplit + BadSeq, без фейка)",
-				Args: []string{
-					"--wf-tcp=80,443", "--wf-udp=443",
-					"--filter-udp=443", "--dpi-desync=fake", "--dpi-desync-repeats=6", "--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
-					"--filter-tcp=443", "--dpi-desync=fakedsplit", "--dpi-desync-split-pos=1", "--dpi-desync-fooling=badseq", "--dpi-desync-repeats=6",
-				},
+				ID:   "multisplit-seqovl-652",
+				Name: "3. Multisplit + SeqOvl 652 (классика для YouTube 4K)",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=multisplit", "--dpi-desync-split-seqovl=652", "--dpi-desync-split-pos=2",
+					"--dpi-desync-split-seqovl-pattern={BIN}/tls_clienthello_www_google_com.bin",
+				),
 			},
 			{
-				ID:   "alt-multisplit-seqovl",
-				Name: "4. YouTube 16KB Fix (Multisplit + SeqOvl 681)",
-				Args: []string{
-					"--wf-tcp=80,443", "--wf-udp=443",
-					"--filter-udp=443", "--dpi-desync=fake", "--dpi-desync-repeats=11", "--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
-					"--filter-tcp=443", "--dpi-desync=multisplit", "--dpi-desync-split-seqovl=681", "--dpi-desync-split-pos=1", "--dpi-desync-split-seqovl-pattern={BIN}/tls_clienthello_www_google_com.bin",
-				},
+				ID:   "fake-tls-auto-badseq",
+				Name: "4. FAKE TLS AUTO + Multidisorder + BadSeq=2",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=fake,multidisorder", "--dpi-desync-split-pos=1,midsld",
+					"--dpi-desync-repeats=11", "--dpi-desync-fooling=badseq", "--dpi-desync-badseq-increment=2",
+					"--dpi-desync-fake-tls=0x00000000", "--dpi-desync-fake-tls=!",
+					"--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
+				),
 			},
 			{
-				ID:   "alt-syndata-badsum",
-				Name: "5. Запасная (Fake + Split2 + BadSum)",
-				Args: []string{
-					"--wf-tcp=80,443", "--wf-udp=443",
-					"--filter-udp=443", "--dpi-desync=fake", "--dpi-desync-repeats=6", "--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
-					"--filter-tcp=443", "--dpi-desync=fake,split2", "--dpi-desync-split-pos=midsld", "--dpi-desync-fooling=badsum", "--dpi-desync-repeats=6", "--dpi-desync-fake-tls={BIN}/tls_clienthello_www_google_com.bin",
-				},
+				ID:   "fake-tls-auto-ts",
+				Name: "5. FAKE TLS AUTO + Multidisorder + TS",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=fake,multidisorder", "--dpi-desync-split-pos=1,midsld",
+					"--dpi-desync-repeats=11", "--dpi-desync-fooling=ts",
+					"--dpi-desync-fake-tls=0x00000000", "--dpi-desync-fake-tls=!",
+					"--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
+				),
 			},
 			{
-				ID:   "alt-autottl-split",
-				Name: "6. Чистый AutoTTL (Fake + Multidisorder AutoTTL=2)",
-				Args: []string{
-					"--wf-tcp=80,443", "--wf-udp=443",
-					"--filter-udp=443", "--dpi-desync=fake", "--dpi-desync-repeats=6", "--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
-					"--filter-tcp=443", "--dpi-desync=fake,multidisorder", "--dpi-desync-autottl=2", "--dpi-desync-split-pos=midsld", "--dpi-desync-repeats=6", "--dpi-desync-fake-tls={BIN}/tls_clienthello_www_google_com.bin",
-				},
+				ID:   "simple-fake-ts",
+				Name: "6. Simple Fake + TS (минимальная задержка)",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=fake", "--dpi-desync-repeats=6", "--dpi-desync-fooling=ts",
+					"--dpi-desync-fake-tls={BIN}/tls_clienthello_www_google_com.bin",
+				),
+			},
+			{
+				ID:   "fake-multisplit-seqovl-ts",
+				Name: "7. Fake + Multisplit + SeqOvl 652 + TS",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=fake,multisplit", "--dpi-desync-split-seqovl=652", "--dpi-desync-split-pos=2",
+					"--dpi-desync-fooling=ts", "--dpi-desync-repeats=6",
+					"--dpi-desync-split-seqovl-pattern={BIN}/tls_clienthello_www_google_com.bin",
+					"--dpi-desync-fake-tls={BIN}/tls_clienthello_www_google_com.bin",
+				),
+			},
+			{
+				ID:   "fake-fakedsplit-badseq",
+				Name: "8. Fake + FakedSplit + BadSeq=2",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=fake,fakedsplit", "--dpi-desync-split-pos=1,midsld",
+					"--dpi-desync-fooling=badseq", "--dpi-desync-badseq-increment=2",
+					"--dpi-desync-repeats=6", "--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
+				),
+			},
+			{
+				ID:   "fake-fakedsplit-ts",
+				Name: "9. Fake + FakedSplit + TS",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=fake,fakedsplit", "--dpi-desync-split-pos=1,midsld",
+					"--dpi-desync-fooling=ts", "--dpi-desync-repeats=6",
+					"--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
+				),
+			},
+			{
+				ID:   "autottl-multidisorder",
+				Name: "10. AutoTTL=2 + Fake + Multidisorder",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=fake,multidisorder", "--dpi-desync-autottl=2",
+					"--dpi-desync-split-pos=1,midsld", "--dpi-desync-repeats=6",
+					"--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
+				),
 			},
 		},
 	}
