@@ -528,6 +528,8 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 }
 
 func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.Conn, []byte, error) {
+	expectTLS := len(clientHello) > 0 && clientHello[0] == 0x16
+
 	switch tier {
 	case cache.TierDirect:
 		conn, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
@@ -538,13 +540,13 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 			conn.Close()
 			return nil, nil, err
 		}
-		return readServerHello(conn, 2500*time.Millisecond)
+		return readServerHello(conn, 2500*time.Millisecond, expectTLS)
 
 	case cache.TierDPI:
 		strategies := []func(net.Conn, []byte) error{
+			dpi.WriteTLSRecordSplitSNI,
+			dpi.WriteTLSRecordSplit2,
 			dpi.WriteSimpleSplitTLS,
-			dpi.WriteTCPSplitSNI,
-			dpi.WriteFragmentedTLS,
 		}
 		var lastErr error
 		for _, strat := range strategies {
@@ -557,7 +559,7 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 				lastErr = werr
 				continue
 			}
-			c, resp, rerr := readServerHello(conn, 2500*time.Millisecond)
+			c, resp, rerr := readServerHello(conn, 2500*time.Millisecond, expectTLS)
 			if rerr == nil {
 				return c, resp, nil
 			}
@@ -578,24 +580,24 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 				conn.Close()
 				return nil, nil, err
 			}
-			return readServerHello(conn, 6000*time.Millisecond)
+			return readServerHello(conn, 6000*time.Millisecond, expectTLS)
 		}
 		if e.cfg.WorkerProxy == "" {
 			return nil, nil, errors.New("worker не настроен")
 		}
-		return dialViaHTTPProxy(e.cfg.WorkerProxy, host, clientHello)
+		return dialViaHTTPProxy(e.cfg.WorkerProxy, host, clientHello, expectTLS)
 
 	case cache.TierVless:
 		addr := e.vlessOrFallbackAddr()
 		if addr == "" {
 			return nil, nil, errors.New("vless не настроен")
 		}
-		return dialViaHTTPProxy(addr, host, clientHello)
+		return dialViaHTTPProxy(addr, host, clientHello, expectTLS)
 	}
 	return nil, nil, errors.New("unknown tier")
 }
 
-func dialViaHTTPProxy(proxyRaw, host string, clientHello []byte) (net.Conn, []byte, error) {
+func dialViaHTTPProxy(proxyRaw, host string, clientHello []byte, expectTLS bool) (net.Conn, []byte, error) {
 	proxyAddr := proxyRaw
 	var authHeader string
 	if strings.Contains(proxyAddr, "@") || strings.HasPrefix(proxyAddr, "http://") {
@@ -630,16 +632,30 @@ func dialViaHTTPProxy(proxyRaw, host string, clientHello []byte) (net.Conn, []by
 		conn.Close()
 		return nil, nil, err
 	}
-	return readServerHello(conn, 5000*time.Millisecond)
+	return readServerHello(conn, 5000*time.Millisecond, expectTLS)
 }
 
-func readServerHello(conn net.Conn, timeout time.Duration) (net.Conn, []byte, error) {
+func readServerHello(conn net.Conn, timeout time.Duration, expectTLS bool) (net.Conn, []byte, error) {
 	_ = conn.SetReadDeadline(time.Now().Add(timeout))
 	buf := make([]byte, 4096)
 	n, err := conn.Read(buf)
 	if err != nil || n == 0 {
 		conn.Close()
 		return nil, nil, fmt.Errorf("handshake failed: %w", err)
+	}
+	if expectTLS {
+		if buf[0] == 0x15 {
+			alertCode := byte(0)
+			if n >= 7 {
+				alertCode = buf[6]
+			}
+			conn.Close()
+			return nil, nil, fmt.Errorf("TLS alert %d", alertCode)
+		}
+		if buf[0] != 0x16 {
+			conn.Close()
+			return nil, nil, fmt.Errorf("не TLS-ответ (0x%02x)", buf[0])
+		}
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	return conn, buf[:n], nil
