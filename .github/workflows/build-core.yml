@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------
-  # 1. WINDOWS (x64 GUI-приложение Kirill.exe)
+  # 1. WINDOWS (x64 GUI-приложение Kirill.exe + winws + WinDivert)
   # ---------------------------------------------------------
   build-windows:
     name: Windows (amd64)
@@ -32,6 +32,19 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Fetch winws and WinDivert binaries
+        run: |
+          mkdir -p cmd/hybrid-cli/winws_assets
+          git clone --depth 1 https://github.com/bol-van/zapret-win-bundle.git /tmp/zapret-win-bundle
+          cp /tmp/zapret-win-bundle/zapret-winws/winws.exe cmd/hybrid-cli/winws_assets/
+          cp /tmp/zapret-win-bundle/zapret-winws/WinDivert.dll cmd/hybrid-cli/winws_assets/
+          cp /tmp/zapret-win-bundle/zapret-winws/WinDivert64.sys cmd/hybrid-cli/winws_assets/
+          cp /tmp/zapret-win-bundle/zapret-winws/cygwin1.dll cmd/hybrid-cli/winws_assets/
+          find /tmp/zapret-win-bundle -name "*.bin" -exec cp {} cmd/hybrid-cli/winws_assets/ \; || true
+          curl -fsSL https://raw.githubusercontent.com/bol-van/zapret/master/files/fake/tls_clienthello_www_google_com.bin -o cmd/hybrid-cli/winws_assets/tls_clienthello_www_google_com.bin || true
+          curl -fsSL https://raw.githubusercontent.com/bol-van/zapret/master/files/fake/quic_initial_www_google_com.bin -o cmd/hybrid-cli/winws_assets/quic_initial_www_google_com.bin || true
+          ls -lh cmd/hybrid-cli/winws_assets/
+
       - name: Build Windows binary
         env:
           CGO_ENABLED: "0"
@@ -40,7 +53,11 @@ jobs:
         run: |
           mkdir -p dist
           go mod tidy
-          VERSION="${GITHUB_REF_NAME:-dev}"
+          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.2.0"
+          fi
           go build \
             -trimpath \
             -ldflags="-s -w -H=windowsgui -checklinkname=0 -X main.Version=${VERSION}" \
@@ -113,7 +130,7 @@ jobs:
           retention-days: 14
 
   # ---------------------------------------------------------
-  # 3. АВТОРЕЛИЗ ПРИ ПУШЕ ТЕГА (v0.1.0, v1.0.0 и т.д.)
+  # 3. АВТОРЕЛИЗ ПРИ ПУШЕ ТЕГА (v0.2.0, v1.0.0 и т.д.)
   # ---------------------------------------------------------
   release:
     name: Publish GitHub Release
