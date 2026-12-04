@@ -64,7 +64,6 @@
     .view { display: none; }
     .view.active { display: block; }
 
-    /* Hero card */
     .hero {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -89,14 +88,9 @@
     .power-btn.on { background: rgba(16,185,129,0.16); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4); }
     .power-btn.on:hover { background: rgba(239,68,68,0.18); color: #fca5a5; border-color: rgba(239,68,68,0.4); }
 
-    /* Tiers grid */
-    .tiers {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px;
-    }
-    .tier-card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
-    }
-    .tier-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .tiers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+    .tier-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+    .tier-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 12px; color: var(--muted); }
     .tier-tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; }
     .t0 { background: rgba(16,185,129,0.15); color: #6ee7b7; }
     .t1 { background: rgba(59,130,246,0.18); color: #93c5fd; }
@@ -105,22 +99,21 @@
     .tier-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
     .tier-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
 
-    /* Banner */
     .banner {
       background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.35);
       border-radius: 14px; padding: 14px 18px; margin-bottom: 18px;
       display: flex; align-items: center; justify-content: space-between; gap: 14px;
       font-size: 13px; color: #fde68a;
     }
+    .banner.err {
+      background: rgba(239,68,68,0.12); border-color: rgba(239,68,68,0.4); color: #fecaca;
+    }
     .banner button {
       background: var(--yellow); color: #111827; border: none; padding: 8px 14px;
       border-radius: 8px; font-weight: 700; cursor: pointer; white-space: nowrap;
     }
 
-    /* Live log */
-    .panel {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden;
-    }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
     .panel-head {
       padding: 14px 18px; border-bottom: 1px solid var(--border);
       display: flex; justify-content: space-between; align-items: center;
@@ -128,16 +121,14 @@
     }
     .log-list { max-height: 300px; overflow-y: auto; font-family: Consolas, monospace; font-size: 12.5px; }
     .log-row {
-      display: grid; grid-template-columns: 72px 72px 1fr auto; gap: 10px;
+      display: grid; grid-template-columns: 72px 76px 1fr auto; gap: 10px;
       align-items: center; padding: 8px 18px; border-bottom: 1px solid rgba(37,50,71,0.5);
     }
     .log-row:last-child { border-bottom: none; }
     .log-time { color: var(--muted); }
     .log-domain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .log-detail { color: #fca5a5; font-size: 11px; margin-left: 8px; }
-    .badge {
-      text-align: center; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 6px;
-    }
+    .badge { text-align: center; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 6px; }
     .b-fail { background: rgba(239,68,68,0.18); color: #fca5a5; }
     .b-info { background: rgba(139,155,180,0.18); color: var(--muted); }
     .mini-btn {
@@ -146,7 +137,6 @@
     }
     .mini-btn:hover { border-color: var(--accent); color: #93c5fd; }
 
-    /* Settings */
     .card {
       background: var(--surface); border: 1px solid var(--border);
       border-radius: 16px; padding: 20px; margin-bottom: 16px;
@@ -154,23 +144,25 @@
     .card h3 { font-size: 16px; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
     .card p.sub { font-size: 13px; color: var(--muted); margin-bottom: 14px; line-height: 1.45; }
     label.field { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #cbd5e1; }
-    input[type="text"], select {
+    input[type="text"], select, textarea {
       width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
       border-radius: 10px; padding: 10px 12px; font-size: 13.5px; margin-bottom: 12px; outline: none;
     }
     input[type="text"]:focus, select:focus { border-color: var(--accent); }
+    textarea.codebox {
+      font-family: Consolas, monospace; font-size: 11.5px; height: 150px;
+      margin-top: 8px; margin-bottom: 8px; color: #93c5fd; resize: vertical;
+    }
     .row-check { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13.5px; cursor: pointer; }
     details.help {
       background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
       padding: 10px 14px; margin-top: 6px;
     }
-    details.help summary {
-      cursor: pointer; font-size: 13px; font-weight: 600; color: #93c5fd; user-select: none;
-    }
-    details.help ol { margin: 10px 0 4px 18px; font-size: 13px; color: #cbd5e1; line-height: 1.6; }
+    details.help summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #93c5fd; user-select: none; }
+    details.help ol { margin: 10px 0 8px 18px; font-size: 13px; color: #cbd5e1; line-height: 1.6; }
     details.help a { color: #60a5fa; text-decoration: none; }
     details.help a:hover { text-decoration: underline; }
-    .actions { display: flex; gap: 12px; align-items: center; margin-top: 8px; }
+    .actions { display: flex; gap: 12px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
     .save-btn {
       background: var(--accent); color: #fff; border: none; padding: 12px 24px;
       border-radius: 12px; font-size: 14px; font-weight: 700; cursor: pointer;
@@ -178,9 +170,9 @@
     .save-btn:hover { background: var(--accent-hover); }
     .sec-btn {
       background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
-      padding: 11px 18px; border-radius: 12px; font-size: 13.5px; cursor: pointer;
+      padding: 9px 16px; border-radius: 10px; font-size: 13px; cursor: pointer;
     }
-    .sec-btn:hover { border-color: var(--muted); }
+    .sec-btn:hover { border-color: var(--accent); color: #93c5fd; }
     .toast { font-size: 13px; color: var(--green); font-weight: 600; }
 
     @media (max-width: 740px) {
@@ -206,7 +198,6 @@
   </header>
 
   <main>
-    <!-- ГЛАВНАЯ -->
     <section id="view-home" class="view active">
       <div class="hero">
         <div>
@@ -214,38 +205,43 @@
             <span id="status-dot" class="dot"></span>
             <span id="status-text">Подключение...</span>
           </div>
-          <div id="status-meta" class="meta">Локальный прокси-маршрутизатор Kirill</div>
+          <div id="status-meta" class="meta">Локальный маршрутизатор Kirill</div>
         </div>
         <button id="power-btn" class="power-btn off" onclick="toggleEngine()">Подключить</button>
       </div>
 
+      <div id="err-banner" class="banner err" style="display:none;">
+        <div id="err-text"></div>
+        <button onclick="openSettings()">Исправить</button>
+      </div>
+
       <div id="tier2-banner" class="banner" style="display:none;">
         <div>
-          <strong>Работает только локальный DPI-обход.</strong> Чтобы открыть видео YouTube, Gemini, Telegram и WhatsApp, подключите бесплатный Cloudflare Worker или вставьте ссылку VLESS Reality.
+          <strong>Работает только локальный DPI-обход.</strong> Чтобы открыть видео YouTube, Gemini, Spotify, Telegram и WhatsApp, подключите бесплатный Cloudflare Worker или вставьте ссылку VLESS Reality.
         </div>
         <button onclick="openSettings()">Настроить →</button>
       </div>
 
       <div class="tiers">
         <div class="tier-card">
-          <div class="tier-head"><span class="tier-tag t0">Tier 0</span><span id="st-t0">Активен</span></div>
+          <div class="tier-head"><span class="tier-tag t0">Tier 0</span><span>Активен</span></div>
           <div class="tier-title">Прямой выход</div>
           <div class="tier-desc">Сайты .ru, банки и локальная сеть на полной скорости.</div>
         </div>
         <div class="tier-card">
-          <div class="tier-head"><span class="tier-tag t1">Tier 1</span><span id="st-t1">Активен</span></div>
+          <div class="tier-head"><span class="tier-tag t1">Tier 1</span><span>Активен</span></div>
           <div class="tier-title">Локальный DPI</div>
           <div class="tier-desc">RuTracker и сайты с DPI-блоком без внешних серверов.</div>
         </div>
         <div class="tier-card">
-          <div class="tier-head"><span class="tier-tag t2a">Tier 2a</span><span id="st-t2a">Ожидание</span></div>
+          <div class="tier-head"><span class="tier-tag t2a">Tier 2a</span><span id="st-t2a">Не задан</span></div>
           <div class="tier-title">CF Worker</div>
-          <div class="tier-desc">Бесплатный старт для зарубежных сайтов и Gemini.</div>
+          <div class="tier-desc">Бесплатный канал для Gemini, YouTube и геоблоков.</div>
         </div>
         <div class="tier-card">
           <div class="tier-head"><span class="tier-tag t2b">Tier 2b</span><span id="st-t2b">Не задан</span></div>
           <div class="tier-title">VLESS Reality</div>
-          <div class="tier-desc">Резерв для видео YouTube, Telegram, WhatsApp и игр.</div>
+          <div class="tier-desc">Резерв для Telegram, WhatsApp, видео и сложных блоков.</div>
         </div>
       </div>
 
@@ -260,57 +256,146 @@
       </div>
     </section>
 
-    <!-- НАСТРОЙКИ -->
     <section id="view-settings" class="view">
       <div class="card">
         <h3><span class="tier-tag t2a">Tier 2a</span> Cloudflare Worker (бесплатный канал по умолчанию)</h3>
-        <p class="sub">Используется первым при зарубежных геоблоках. Если публичный узел заблокирован или исчерпал лимит — переключитесь на свой личный бесплатный Worker.</p>
+        <p class="sub">Используется первым при зарубежных геоблоках (Gemini, YouTube, Spotify). Бесплатный лимит личного аккаунта Cloudflare — 100 000 запросов в сутки, банковская карта не нужна.</p>
 
         <label class="field">Режим Worker</label>
         <select id="cfg-worker-mode" onchange="toggleWorkerField()">
-          <option value="public">Публичный Worker (по умолчанию)</option>
-          <option value="custom">Свой личный Cloudflare Worker</option>
+          <option value="custom">Свой личный Cloudflare Worker (рекомендуется)</option>
+          <option value="public">Публичный Worker по умолчанию</option>
         </select>
 
-        <div id="custom-worker-box" style="display:none;">
-          <label class="field">Адрес вашего Cloudflare Worker</label>
-          <input type="text" id="cfg-custom-worker" placeholder="https://my-kirill.username.workers.dev" />
+        <div id="custom-worker-box">
+          <label class="field">Адрес вашего Worker</label>
+          <input type="text" id="cfg-custom-worker" placeholder="https://kirill-node.ваш-логин.workers.dev" />
         </div>
 
         <details class="help">
-          <summary>Помощь: как за 3 минуты создать свой бесплатный Worker (куда идти и что делать)</summary>
+          <summary>Помощь: как за 3 минуты создать свой бесплатный Worker (код внутри)</summary>
           <ol>
-            <li>Перейдите на <a href="https://dash.cloudflare.com/sign-up" target="_blank">dash.cloudflare.com/sign-up</a> и зарегистрируйте бесплатный аккаунт (банковская карта не требуется, бесплатный лимит — 100 000 запросов в день).</li>
-            <li>В левом меню откройте раздел <strong>Compute (Workers) → Workers &amp; Pages</strong> и нажмите <strong>Create → Create Worker</strong>.</li>
-            <li>Придумайте любое имя воркера (например, <code>kirill-node</code>) и нажмите <strong>Deploy</strong>, затем <strong>Edit code</strong>.</li>
-            <li>Вставьте готовый скрипт прокси-воркера Kirill (мы добавим его в следующем обновлении вместе с движком Xray) и нажмите <strong>Deploy</strong>.</li>
-            <li>Скопируйте выданный адрес вида <code>https://kirill-node.ваш-логин.workers.dev</code> и вставьте его в поле выше.</li>
+            <li>Зарегистрируйтесь на <a href="https://dash.cloudflare.com/sign-up" target="_blank">dash.cloudflare.com/sign-up</a> (бесплатно, без карты).</li>
+            <li>В левом меню откройте <strong>Compute (Workers) → Workers &amp; Pages</strong> → <strong>Create</strong> → <strong>Start with Hello World!</strong></li>
+            <li>Введите любое имя (например, <code>kirill-node</code>) и нажмите <strong>Deploy</strong>, затем кнопку <strong>Edit code</strong>.</li>
+            <li>Удалите стандартный код в редакторе, вставьте скрипт ниже и нажмите <strong>Deploy</strong> в правом верхнем углу.</li>
+            <li>Скопируйте адрес вида <code>https://kirill-node.ваш-логин.workers.dev</code> и вставьте его в поле выше, затем сохраните настройки.</li>
           </ol>
+          <textarea id="worker-code" class="codebox" readonly>import { connect } from 'cloudflare:sockets';
+
+const USER_ID = 'd342d11e-d424-4583-b36e-524ab1f0afa4';
+
+export default {
+  async fetch(request) {
+    if (request.headers.get('Upgrade') !== 'websocket') {
+      return new Response('Kirill Worker: Just Works', { status: 200 });
+    }
+    const [client, server] = Object.values(new WebSocketPair());
+    server.accept();
+
+    let remoteSocket = null;
+    let writer = null;
+    let chain = Promise.resolve();
+
+    const handleFrame = async (chunk) => {
+      const data = new Uint8Array(chunk);
+      if (writer) {
+        await writer.write(data);
+        return;
+      }
+      if (data.byteLength < 24) throw new Error('short header');
+      const version = data[0];
+      const hex = [...data.slice(1, 17)].map(b => b.toString(16).padStart(2, '0')).join('');
+      const uuid = `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+      if (uuid !== USER_ID.toLowerCase()) throw new Error('bad uuid');
+
+      const optLen = data[17];
+      const cmd = data[18 + optLen];
+      if (cmd !== 1) throw new Error('tcp only');
+
+      const pIdx = 19 + optLen;
+      const port = (data[pIdx] << 8) | data[pIdx + 1];
+      const aType = data[pIdx + 2];
+      let aStart = pIdx + 3;
+      let hostname = '';
+      let rawIdx = 0;
+
+      if (aType === 1) {
+        hostname = data.slice(aStart, aStart + 4).join('.');
+        rawIdx = aStart + 4;
+      } else if (aType === 2) {
+        const len = data[aStart];
+        hostname = new TextDecoder().decode(data.slice(aStart + 1, aStart + 1 + len));
+        rawIdx = aStart + 1 + len;
+      } else if (aType === 3) {
+        const parts = [];
+        for (let i = 0; i < 16; i += 2) {
+          parts.push(((data[aStart + i] << 8) | data[aStart + i + 1]).toString(16));
+        }
+        hostname = `[${parts.join(':')}]`;
+        rawIdx = aStart + 16;
+      } else {
+        throw new Error('bad addr type');
+      }
+
+      remoteSocket = connect({ hostname, port });
+      writer = remoteSocket.writable.getWriter();
+      if (rawIdx < data.byteLength) {
+        await writer.write(data.slice(rawIdx));
+      }
+
+      let headerSent = false;
+      remoteSocket.readable.pipeTo(new WritableStream({
+        write(buf) {
+          const out = new Uint8Array(buf);
+          if (!headerSent) {
+            headerSent = true;
+            const merged = new Uint8Array(2 + out.byteLength);
+            merged[0] = version;
+            merged[1] = 0;
+            merged.set(out, 2);
+            server.send(merged);
+          } else {
+            server.send(out);
+          }
+        },
+        close() { try { server.close(); } catch {} },
+        abort() { try { server.close(); } catch {} }
+      })).catch(() => { try { server.close(); } catch {} });
+    };
+
+    server.addEventListener('message', (e) => {
+      chain = chain.then(() => handleFrame(e.data)).catch(() => {
+        try { server.close(); } catch {}
+      });
+    });
+    server.addEventListener('close', () => {
+      try { if (remoteSocket) remoteSocket.close(); } catch {}
+    });
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+};</textarea>
+          <button class="sec-btn" onclick="copyWorkerCode()">Скопировать код Worker</button>
+          <span id="copy-toast" class="toast" style="margin-left:10px;"></span>
         </details>
       </div>
 
       <div class="card">
         <h3><span class="tier-tag t2b">Tier 2b</span> VLESS Reality (резервный канал)</h3>
-        <p class="sub">Включается автоматически, если Worker не справляется (видео YouTube, Telegram, WhatsApp, блокировки по IP и онлайн-игры).</p>
+        <p class="sub">Включается автоматически для Telegram, WhatsApp и везде, где Worker не справился. Поддерживаются любые ссылки VLESS (Reality, TLS, WebSocket, gRPC).</p>
 
-        <label class="field">Ссылка VLESS Reality</label>
-        <input type="text" id="cfg-vless" placeholder="vless://uuid@server:443?encryption=none&security=reality&..." />
+        <label class="field">Ссылка VLESS</label>
+        <input type="text" id="cfg-vless" placeholder="vless://uuid@server:443?encryption=none&security=reality&sni=...&fp=chrome&pbk=...&sid=...#Kirill" />
 
         <details class="help">
-          <summary>Помощь: где взять ссылку vless:// и как её настроить</summary>
+          <summary>Помощь: где взять ссылку vless:// и как поднять свой сервер</summary>
           <ol>
-            <li><strong>Вариант 1 (свой личный сервер — самый надёжный):</strong> арендуйте минимальный VPS в Европе (Финляндия, Германия или Нидерланды). На сервере можно поднять VLESS Reality за 2 клика через <a href="https://amnezia.org" target="_blank">AmneziaVPN</a> или веб-панель <a href="https://github.com/MHSanaei/3x-ui" target="_blank">3X-UI на GitHub</a>.</li>
-            <li>После установки скопируйте сгенерированную ссылку, начинающуюся с <code>vless://</code>, и вставьте в поле выше.</li>
-            <li><strong>Вариант 2 (готовый ключ):</strong> если у вас уже есть ключ VLESS от проверенного провайдера или друзей — просто вставьте его сюда. Kirill пропустит через него только заблокированные сайты и сервисы, не тратя лишний трафик и не замедляя банки и .ru-ресурсы.</li>
+            <li><strong>Свой личный сервер (максимальная стабильность):</strong> арендуйте минимальный VPS в Европе (Финляндия, Германия или Нидерланды). Настройте VLESS Reality за пару минут через <a href="https://amnezia.org" target="_blank">AmneziaVPN</a> (кнопка «Поделиться → Формат Xray/VLESS») или веб-панель <a href="https://github.com/MHSanaei/3x-ui" target="_blank">3X-UI на GitHub</a>.</li>
+            <li>Скопируйте выданную ссылку вида <code>vless://...</code>, вставьте её в поле выше и нажмите «Сохранить настройки».</li>
+            <li><strong>Готовый ключ:</strong> если у вас уже есть ключ VLESS от друзей или сервиса — просто вставьте его сюда. Kirill пустит через него только заблокированный трафик, сохраняя полную скорость и работу российских банков.</li>
           </ol>
         </details>
-      </div>
-
-      <div class="card">
-        <h3>Временный HTTP-прокси (работает уже в этой версии)</h3>
-        <p class="sub">Пока мы готовим встроенный движок Xray на следующем шаге, сюда можно указать любой рабочий HTTP-прокси (например, от запущенного локального клиента) для мгновенной проверки Tier 2.</p>
-        <label class="field">Адрес HTTP-прокси (опционально)</label>
-        <input type="text" id="cfg-http-proxy" placeholder="127.0.0.1:2080 или login:pass@ip:port" />
       </div>
 
       <div class="card">
@@ -323,8 +408,14 @@
           <input type="checkbox" id="cfg-autoport" />
           Автоматически подбирать свободный порт, если 10808 занят
         </label>
+        <details class="help" style="margin-bottom:14px;">
+          <summary>Дополнительно: внешний HTTP-прокси (если нужен вместо VLESS)</summary>
+          <div style="margin-top:10px;">
+            <input type="text" id="cfg-http-proxy" placeholder="127.0.0.1:2080 или login:pass@ip:port" />
+          </div>
+        </details>
         <div class="actions">
-          <button class="save-btn" onclick="saveConfig()">Сохранить настройки</button>
+          <button class="save-btn" onclick="saveConfig()">Сохранить и применить</button>
           <button class="sec-btn" onclick="clearCache()">Очистить кэш сайтов</button>
           <span id="save-toast" class="toast"></span>
         </div>
@@ -350,10 +441,23 @@
       document.getElementById('custom-worker-box').style.display = mode === 'custom' ? 'block' : 'none';
     }
 
+    async function copyWorkerCode() {
+      const code = document.getElementById('worker-code').value;
+      try {
+        await navigator.clipboard.writeText(code);
+        document.getElementById('copy-toast').textContent = 'Скопировано в буфер!';
+      } catch (e) {
+        document.getElementById('worker-code').select();
+        document.execCommand('copy');
+        document.getElementById('copy-toast').textContent = 'Скопировано!';
+      }
+      setTimeout(() => document.getElementById('copy-toast').textContent = '', 2500);
+    }
+
     async function loadConfig() {
       const res = await fetch('/api/config');
       const cfg = await res.json();
-      document.getElementById('cfg-worker-mode').value = cfg.worker_mode || 'public';
+      document.getElementById('cfg-worker-mode').value = cfg.worker_mode || 'custom';
       document.getElementById('cfg-custom-worker').value = cfg.custom_worker_url || '';
       document.getElementById('cfg-vless').value = cfg.vless_link || '';
       document.getElementById('cfg-http-proxy').value = cfg.tier2_proxy || '';
@@ -378,7 +482,7 @@
       });
       const toast = document.getElementById('save-toast');
       if (res.ok) {
-        toast.textContent = 'Настройки сохранены и применены!';
+        toast.textContent = 'Настройки применены!';
         setTimeout(() => toast.textContent = '', 3000);
         refreshStatus();
       }
@@ -437,6 +541,15 @@
 
         document.getElementById('st-t2a').textContent = data.worker_status;
         document.getElementById('st-t2b').textContent = data.vless_status;
+
+        const errBanner = document.getElementById('err-banner');
+        if (data.tier2_error) {
+          document.getElementById('err-text').textContent = 'Ошибка настроек Tier 2 — ' + data.tier2_error;
+          errBanner.style.display = 'flex';
+        } else {
+          errBanner.style.display = 'none';
+        }
+
         document.getElementById('tier2-banner').style.display = data.has_active_tier2 ? 'none' : 'flex';
 
         const logs = data.logs || [];
@@ -450,7 +563,8 @@
           let cls = 'b-info';
           if (item.tier === 'Tier 0') cls = 't0';
           else if (item.tier === 'Tier 1') cls = 't1';
-          else if (item.tier === 'Tier 2') cls = 't2b';
+          else if (item.tier === 'Tier 2a') cls = 't2a';
+          else if (item.tier === 'Tier 2b') cls = 't2b';
           else if (item.tier === 'FAIL') cls = 'b-fail';
           const action = item.domain !== 'system'
             ? `<button class="mini-btn" onclick="forceTier2('${item.domain.replace(/'/g, '')}')">+ Туннель</button>`
