@@ -151,8 +151,19 @@
     input[type="text"]:focus, select:focus { border-color: var(--accent); }
     .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; }
     textarea.codebox {
-      font-family: Consolas, monospace; font-size: 11.5px; height: 160px;
+      font-family: Consolas, monospace; font-size: 11.5px; height: 150px;
       margin-top: 8px; margin-bottom: 8px; color: #93c5fd; resize: vertical;
+    }
+    .diag-box {
+      display: none; margin-top: 12px; padding: 12px 14px; border-radius: 10px;
+      font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; line-height: 1.5;
+      background: var(--bg); border: 1px solid var(--border); color: #cbd5e1;
+    }
+    .diag-box.ok { border-color: rgba(16,185,129,0.5); color: #6ee7b7; }
+    .diag-box.fail { border-color: rgba(239,68,68,0.5); color: #fca5a5; }
+    .public-note {
+      display: none; background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.35);
+      border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 12.5px; color: #fde68a;
     }
     .row-check { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13.5px; cursor: pointer; }
     details.help {
@@ -262,7 +273,7 @@
     <section id="view-settings" class="view">
       <div class="card">
         <h3><span class="tier-tag t2a">Tier 2a</span> Cloudflare Worker (бесплатный канал по умолчанию)</h3>
-        <p class="sub">Используется первым при зарубежных геоблоках (Gemini, YouTube, Spotify). Kirill автоматически генерирует уникальный UUID и секретный путь, чтобы чужие пользователи не смогли подключиться к вашему воркеру.</p>
+        <p class="sub">Используется первым при зарубежных геоблоках (Gemini, YouTube, Spotify). В этой версии включена встроенная TLS-фрагментация для обхода блокировок workers.dev.</p>
 
         <label class="field">Режим Worker</label>
         <select id="cfg-worker-mode" onchange="toggleWorkerField()">
@@ -270,9 +281,21 @@
           <option value="public">Публичный Worker по умолчанию</option>
         </select>
 
+        <div id="public-note" class="public-note">
+          В этой тестовой сборке общий публичный узел ещё не задан — выберите «Свой личный Cloudflare Worker», чтобы подключить свой воркер.
+        </div>
+
         <div id="custom-worker-box">
-          <label class="field">Адрес вашего Worker</label>
-          <input type="text" id="cfg-custom-worker" placeholder="https://kirill-node.ваш-логин.workers.dev" />
+          <div class="grid-2">
+            <div>
+              <label class="field">Адрес вашего Worker</label>
+              <input type="text" id="cfg-custom-worker" placeholder="https://kirill-cat.snertletv.workers.dev" />
+            </div>
+            <div>
+              <label class="field">Чистый IP Cloudflare (необязательно)</label>
+              <input type="text" id="cfg-worker-ip" placeholder="Пусто или напр. 104.16.132.229" />
+            </div>
+          </div>
 
           <div class="grid-2">
             <div>
@@ -284,16 +307,22 @@
               <input type="text" id="cfg-worker-path" oninput="updateWorkerCode()" />
             </div>
           </div>
+
+          <div class="actions" style="margin-bottom:10px;">
+            <button class="sec-btn" onclick="testWorker()">Проверить Worker</button>
+            <span id="test-status" class="warn-text"></span>
+          </div>
+          <div id="diag-box" class="diag-box"></div>
         </div>
 
-        <details class="help" open>
-          <summary>Генератор кода и инструкция: как за 3 минуты развернуть свой Worker</summary>
+        <details class="help">
+          <summary>Генератор кода и инструкция: как развернуть свой Worker</summary>
           <ol>
-            <li>Зарегистрируйтесь на <a href="https://dash.cloudflare.com/sign-up" target="_blank">dash.cloudflare.com/sign-up</a> (бесплатно, карта не нужна, лимит — 100 000 запросов в сутки).</li>
+            <li>Зарегистрируйтесь на <a href="https://dash.cloudflare.com/sign-up" target="_blank">dash.cloudflare.com/sign-up</a> (бесплатно, без карты).</li>
             <li>В левом меню откройте <strong>Compute (Workers) → Workers &amp; Pages</strong> → <strong>Create</strong> → <strong>Start with Hello World!</strong></li>
-            <li>Придумайте имя воркера, нажмите <strong>Deploy</strong>, затем кнопку <strong>Edit code</strong> в правом верхнем углу.</li>
-            <li>Нажмите <strong>«Скопировать код Worker»</strong> ниже, замените стандартный код в редакторе Cloudflare и снова нажмите <strong>Deploy</strong>. При обычном открытии ссылки в браузере воркер для маскировки вернёт <code>Not Found</code> — это нормально.</li>
-            <li>Вставьте адрес вида <code>https://имя.логин.workers.dev</code> в поле выше и нажмите <strong>«Сохранить и применить»</strong> внизу страницы.</li>
+            <li>Нажмите <strong>Deploy</strong>, затем кнопку <strong>Edit code</strong> в правом верхнем углу.</li>
+            <li>Нажмите <strong>«Скопировать код Worker»</strong> ниже, замените код в редакторе Cloudflare и нажмите <strong>Deploy</strong>.</li>
+            <li>Вставьте адрес <code>https://имя.логин.workers.dev</code> в поле выше, нажмите <strong>«Сохранить и применить»</strong> внизу и затем <strong>«Проверить Worker»</strong>.</li>
           </ol>
           <textarea id="worker-code" class="codebox" readonly></textarea>
           <div class="actions">
@@ -315,9 +344,8 @@
         <details class="help">
           <summary>Помощь: где взять ссылку vless:// и как поднять свой сервер</summary>
           <ol>
-            <li><strong>Свой личный сервер (максимальная стабильность):</strong> арендуйте минимальный VPS в Европе (Финляндия, Германия или Нидерланды). Настройте VLESS Reality через <a href="https://amnezia.org" target="_blank">AmneziaVPN</a> (кнопка «Поделиться → Формат Xray/VLESS») или веб-панель <a href="https://github.com/MHSanaei/3x-ui" target="_blank">3X-UI на GitHub</a>.</li>
-            <li>Скопируйте выданную ссылку вида <code>vless://...</code>, вставьте её в поле выше и нажмите «Сохранить и применить».</li>
-            <li><strong>Готовый ключ:</strong> если у вас уже есть ключ VLESS от друзей или сервиса — просто вставьте его сюда. Kirill пустит через него только заблокированный трафик, сохраняя полную скорость и работу российских банков.</li>
+            <li><strong>Свой личный сервер (максимальная стабильность):</strong> арендуйте минимальный VPS в Европе и настройте VLESS Reality через <a href="https://amnezia.org" target="_blank">AmneziaVPN</a> или веб-панель <a href="https://github.com/MHSanaei/3x-ui" target="_blank">3X-UI на GitHub</a>.</li>
+            <li>Скопируйте ссылку вида <code>vless://...</code>, вставьте её в поле выше и нажмите «Сохранить и применить».</li>
           </ol>
         </details>
       </div>
@@ -363,6 +391,7 @@
     function toggleWorkerField() {
       const mode = document.getElementById('cfg-worker-mode').value;
       document.getElementById('custom-worker-box').style.display = mode === 'custom' ? 'block' : 'none';
+      document.getElementById('public-note').style.display = mode === 'public' ? 'block' : 'none';
     }
 
     function buildWorkerScript(uuid, secretPath) {
@@ -500,11 +529,31 @@
       setTimeout(() => document.getElementById('copy-toast').textContent = '', 2500);
     }
 
+    async function testWorker() {
+      const st = document.getElementById('test-status');
+      const box = document.getElementById('diag-box');
+      st.textContent = 'Сохраняю и проверяю соединение...';
+      box.style.display = 'none';
+      await saveConfig();
+      await new Promise(r => setTimeout(r, 400));
+      try {
+        const res = await fetch('/api/test-worker');
+        const data = await res.json();
+        st.textContent = '';
+        box.textContent = data.report || 'Нет ответа';
+        box.className = 'diag-box ' + (data.ok ? 'ok' : 'fail');
+        box.style.display = 'block';
+      } catch (e) {
+        st.textContent = 'Ошибка запроса проверки';
+      }
+    }
+
     async function loadConfig() {
       const res = await fetch('/api/config');
       const cfg = await res.json();
       document.getElementById('cfg-worker-mode').value = cfg.worker_mode || 'custom';
       document.getElementById('cfg-custom-worker').value = cfg.custom_worker_url || '';
+      document.getElementById('cfg-worker-ip').value = cfg.worker_ip || '';
       document.getElementById('cfg-worker-uuid').value = cfg.worker_uuid || '';
       document.getElementById('cfg-worker-path').value = cfg.worker_path || '';
       document.getElementById('cfg-vless').value = cfg.vless_link || '';
@@ -519,6 +568,7 @@
       const payload = {
         worker_mode: document.getElementById('cfg-worker-mode').value,
         custom_worker_url: document.getElementById('cfg-custom-worker').value.trim(),
+        worker_ip: document.getElementById('cfg-worker-ip').value.trim(),
         worker_uuid: document.getElementById('cfg-worker-uuid').value.trim(),
         worker_path: document.getElementById('cfg-worker-path').value.trim(),
         vless_link: document.getElementById('cfg-vless').value.trim(),
