@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kirill — Just Works</title>
+  <title>Kirill — 3-Tier Hybrid Core</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -15,7 +15,6 @@
       --accent: #3b82f6;
       --accent-hover: #2563eb;
       --green: #10b981;
-      --cyan: #06b6d4;
       --yellow: #f59e0b;
       --purple: #8b5cf6;
       --red: #ef4444;
@@ -33,85 +32,85 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 16px 24px;
+      padding: 14px 24px;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
+      gap: 12px;
+      flex-wrap: wrap;
     }
     .brand { display: flex; align-items: center; gap: 12px; }
     .logo {
-      width: 40px; height: 40px; border-radius: 12px;
+      width: 38px; height: 38px; border-radius: 11px;
       background: linear-gradient(135deg, #3b82f6, #8b5cf6);
       display: grid; place-items: center;
-      font-weight: 800; font-size: 20px; color: #fff;
+      font-weight: 800; font-size: 19px; color: #fff;
       box-shadow: 0 4px 16px rgba(59,130,246,0.35);
     }
-    .brand-title { font-size: 20px; font-weight: 700; letter-spacing: 0.3px; }
-    .brand-sub { font-size: 12px; color: var(--muted); letter-spacing: 0.8px; text-transform: uppercase; }
-    .nav { display: flex; gap: 8px; align-items: center; }
+    .brand-title { font-size: 19px; font-weight: 700; letter-spacing: 0.3px; }
+    .brand-sub { font-size: 11px; color: var(--muted); letter-spacing: 0.8px; text-transform: uppercase; }
+    .nav { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .tab-btn {
       background: transparent; color: var(--muted); border: 1px solid transparent;
-      padding: 8px 16px; border-radius: 10px; cursor: pointer; font-size: 14px; font-weight: 500;
+      padding: 8px 14px; border-radius: 10px; cursor: pointer; font-size: 13.5px; font-weight: 500;
       transition: all 0.15s;
     }
     .tab-btn:hover { color: var(--text); background: var(--surface-2); }
     .tab-btn.active { color: #fff; background: var(--surface-2); border-color: var(--border); }
     .quit-btn {
       background: rgba(239,68,68,0.12); color: #fca5a5; border: 1px solid rgba(239,68,68,0.3);
-      padding: 8px 14px; border-radius: 10px; cursor: pointer; font-size: 13px; font-weight: 600;
-      margin-left: 8px;
+      padding: 8px 13px; border-radius: 10px; cursor: pointer; font-size: 13px; font-weight: 600;
+      margin-left: 6px;
     }
     .quit-btn:hover { background: rgba(239,68,68,0.25); color: #fff; }
-    main { padding: 24px; max-width: 1020px; width: 100%; margin: 0 auto; flex: 1; }
+    main { padding: 20px 24px; max-width: 1120px; width: 100%; margin: 0 auto; flex: 1; }
     .view { display: none; }
     .view.active { display: block; }
 
     .hero {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 24px;
+      border-radius: 16px;
+      padding: 20px 24px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 20px;
-      margin-bottom: 16px;
+      gap: 18px;
+      margin-bottom: 14px;
     }
     .status-line { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; }
-    .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); }
+    .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--red); flex-shrink: 0; }
     .dot.on { background: var(--green); box-shadow: 0 0 12px var(--green); }
-    .meta { color: var(--muted); font-size: 13px; margin-top: 6px; }
+    .meta { color: var(--muted); font-size: 12.5px; margin-top: 5px; }
     .power-btn {
-      padding: 14px 28px; border-radius: 14px; border: none; font-size: 15px; font-weight: 700;
-      cursor: pointer; transition: all 0.2s; min-width: 170px;
+      padding: 12px 26px; border-radius: 12px; border: none; font-size: 14.5px; font-weight: 700;
+      cursor: pointer; transition: all 0.2s; min-width: 160px;
     }
     .power-btn.off { background: var(--accent); color: #fff; box-shadow: 0 6px 20px rgba(59,130,246,0.35); }
     .power-btn.off:hover { background: var(--accent-hover); }
     .power-btn.on { background: rgba(16,185,129,0.16); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4); }
     .power-btn.on:hover { background: rgba(239,68,68,0.18); color: #fca5a5; border-color: rgba(239,68,68,0.4); }
 
-    .tiers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
-    .tier-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 13px; }
-    .tier-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 11px; color: var(--muted); gap: 4px; }
-    .tier-tag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; white-space: nowrap; }
-    .t0 { background: rgba(16,185,129,0.15); color: #6ee7b7; }
-    .t1 { background: rgba(6,182,212,0.18); color: #67e8f9; }
+    .tiers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
+    .tier-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 15px; }
+    .tier-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; font-size: 12px; color: var(--muted); gap: 6px; }
+    .tier-tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+    .t0 { background: rgba(16,185,129,0.16); color: #6ee7b7; }
     .t2 { background: rgba(59,130,246,0.18); color: #93c5fd; }
-    .t3 { background: rgba(245,158,11,0.18); color: #fcd34d; }
-    .t4 { background: rgba(139,92,246,0.2); color: #c4b5fd; }
-    .tier-title { font-size: 13.5px; font-weight: 600; margin-bottom: 4px; }
-    .tier-desc { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+    .t3 { background: rgba(139,92,246,0.22); color: #c4b5fd; }
+    .tier-title { font-size: 14.5px; font-weight: 600; margin-bottom: 4px; }
+    .tier-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
 
     .banner {
       background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.35);
-      border-radius: 14px; padding: 14px 18px; margin-bottom: 14px;
-      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      border-radius: 12px; padding: 12px 16px; margin-bottom: 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
       font-size: 13px; color: #fde68a;
     }
     .banner.err { background: rgba(239,68,68,0.12); border-color: rgba(239,68,68,0.4); color: #fecaca; }
     .banner.info { background: rgba(59,130,246,0.14); border-color: rgba(59,130,246,0.45); color: #bfdbfe; }
     .banner.ok { background: rgba(16,185,129,0.14); border-color: rgba(16,185,129,0.45); color: #a7f3d0; }
     .banner button {
-      background: var(--yellow); color: #111827; border: none; padding: 8px 14px;
+      background: var(--yellow); color: #111827; border: none; padding: 7px 13px;
       border-radius: 8px; font-weight: 700; cursor: pointer; white-space: nowrap;
     }
     .banner.info button { background: var(--accent); color: #fff; }
@@ -119,59 +118,104 @@
 
     .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
     .panel-head {
-      padding: 14px 18px; border-bottom: 1px solid var(--border);
-      display: flex; justify-content: space-between; align-items: center;
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
       font-size: 14px; font-weight: 600;
     }
-    .log-list { max-height: 280px; overflow-y: auto; font-family: Consolas, monospace; font-size: 12.5px; }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .toolbar input[type="text"], .toolbar select {
+      margin-bottom: 0; padding: 6px 10px; font-size: 12.5px; border-radius: 8px; width: auto;
+    }
+    .toolbar input[type="text"] { min-width: 190px; }
+
+    .log-list { max-height: 390px; overflow-y: auto; font-family: Consolas, monospace; font-size: 12px; }
     .log-row {
-      display: grid; grid-template-columns: 72px 76px 1fr auto; gap: 10px;
-      align-items: center; padding: 8px 18px; border-bottom: 1px solid rgba(37,50,71,0.5);
+      display: grid; grid-template-columns: 64px 66px 1fr auto; gap: 10px;
+      align-items: center; padding: 7px 16px; border-bottom: 1px solid rgba(37,50,71,0.45);
     }
     .log-row:last-child { border-bottom: none; }
     .log-time { color: var(--muted); }
-    .log-domain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .log-detail { color: #fca5a5; font-size: 11px; margin-left: 8px; }
+    .log-main { min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .log-domain { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+    .proc-pill {
+      font-size: 11px; color: #94a3b8; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; white-space: nowrap;
+    }
+    .log-detail { color: #fca5a5; font-size: 11px; }
     .badge { text-align: center; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 6px; }
     .b-fail { background: rgba(239,68,68,0.18); color: #fca5a5; }
     .b-info { background: rgba(139,155,180,0.18); color: var(--muted); }
-    .mini-btn {
-      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
-      padding: 3px 8px; border-radius: 6px; font-size: 11px; cursor: pointer;
+
+    .seg { display: inline-flex; gap: 3px; background: var(--bg); padding: 2px; border-radius: 8px; border: 1px solid var(--border); }
+    .seg-btn {
+      background: transparent; color: var(--muted); border: none;
+      padding: 3px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;
+      transition: all 0.12s;
     }
-    .mini-btn:hover { border-color: var(--accent); color: #93c5fd; }
+    .seg-btn:hover { color: #fff; background: var(--surface-2); }
+    .seg-btn.active-auto { background: #334155; color: #f8fafc; }
+    .seg-btn.active-t0 { background: rgba(16,185,129,0.28); color: #6ee7b7; }
+    .seg-btn.active-t2 { background: rgba(59,130,246,0.32); color: #93c5fd; }
+    .seg-btn.active-t3 { background: rgba(139,92,246,0.34); color: #ddd6fe; }
+    .seg-btn.inherited { opacity: 0.6; outline: 1px dashed rgba(255,255,255,0.28); }
+
+    /* Дерево процессов */
+    .proc-tree { max-height: 560px; overflow-y: auto; }
+    .proc-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 14px; border-bottom: 1px solid rgba(37,50,71,0.45);
+    }
+    .proc-row:hover { background: rgba(26,35,51,0.55); }
+    .proc-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .exp-btn {
+      width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text); cursor: pointer;
+      display: inline-grid; place-items: center; font-size: 11px; flex-shrink: 0;
+    }
+    .exp-spacer { width: 22px; flex-shrink: 0; }
+    .net-dot { width: 8px; height: 8px; border-radius: 50%; background: #475569; flex-shrink: 0; }
+    .net-dot.active { background: var(--green); box-shadow: 0 0 8px rgba(16,185,129,0.7); }
+    .proc-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .proc-meta { font-family: Consolas, monospace; font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .scope-tag {
+      font-size: 10px; padding: 1px 6px; border-radius: 5px;
+      background: rgba(59,130,246,0.12); color: #93c5fd; border: 1px solid rgba(59,130,246,0.25);
+    }
+    .scope-tag.pid-tag { background: rgba(245,158,11,0.12); color: #fcd34d; border-color: rgba(245,158,11,0.3); }
 
     .card {
       background: var(--surface); border: 1px solid var(--border);
-      border-radius: 16px; padding: 20px; margin-bottom: 16px;
+      border-radius: 16px; padding: 18px 20px; margin-bottom: 14px;
     }
-    .card h3 { font-size: 16px; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
-    .card p.sub { font-size: 13px; color: var(--muted); margin-bottom: 14px; line-height: 1.45; }
+    .card h3 { font-size: 15.5px; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+    .card p.sub { font-size: 13px; color: var(--muted); margin-bottom: 12px; line-height: 1.45; }
     label.field { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #cbd5e1; }
     input[type="text"], select, textarea {
       width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
-      border-radius: 10px; padding: 10px 12px; font-size: 13.5px; margin-bottom: 12px; outline: none;
+      border-radius: 10px; padding: 9px 12px; font-size: 13px; margin-bottom: 12px; outline: none;
     }
     input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--accent); }
     .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; }
     textarea.codebox {
-      font-family: Consolas, monospace; font-size: 11.5px; height: 170px;
+      font-family: Consolas, monospace; font-size: 11.5px; height: 160px;
       margin-top: 8px; margin-bottom: 8px; color: #93c5fd; resize: vertical;
     }
     textarea.domainbox {
-      font-family: Consolas, monospace; font-size: 12.5px; height: 82px;
-      margin-bottom: 10px; color: #67e8f9; resize: vertical;
+      font-family: Consolas, monospace; font-size: 12.5px; height: 78px;
+      margin-bottom: 10px; color: #93c5fd; resize: vertical;
     }
     textarea.domainbox.purple { color: #c4b5fd; }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; margin-top: 8px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
     .chip {
       font-family: Consolas, monospace; font-size: 11.5px;
-      background: rgba(6,182,212,0.12); color: #67e8f9;
-      border: 1px solid rgba(6,182,212,0.3); padding: 3px 8px; border-radius: 7px;
-    }
-    .chip.t4-chip {
       background: rgba(139,92,246,0.14); color: #c4b5fd;
-      border-color: rgba(139,92,246,0.32);
+      border: 1px solid rgba(139,92,246,0.32); padding: 3px 8px; border-radius: 7px;
+    }
+    .rules-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+    .rule-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 7px 12px;
+      font-family: Consolas, monospace; font-size: 12.5px;
     }
     .tip {
       background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.28);
@@ -185,7 +229,7 @@
     }
     .diag-box.ok { border-color: rgba(16,185,129,0.5); color: #6ee7b7; }
     .diag-box.fail { border-color: rgba(239,68,68,0.5); color: #fca5a5; }
-    .row-check { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13.5px; cursor: pointer; }
+    .row-check { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13px; cursor: pointer; }
     details.help {
       background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
       padding: 10px 14px; margin-top: 8px;
@@ -196,22 +240,22 @@
     details.help a:hover { text-decoration: underline; }
     .actions { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
     .save-btn {
-      background: var(--accent); color: #fff; border: none; padding: 12px 24px;
-      border-radius: 12px; font-size: 14px; font-weight: 700; cursor: pointer;
+      background: var(--accent); color: #fff; border: none; padding: 10px 20px;
+      border-radius: 10px; font-size: 13.5px; font-weight: 700; cursor: pointer;
     }
     .save-btn:hover { background: var(--accent-hover); }
     .sec-btn {
       background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
-      padding: 9px 16px; border-radius: 10px; font-size: 13px; cursor: pointer;
+      padding: 8px 14px; border-radius: 9px; font-size: 12.5px; cursor: pointer;
     }
     .sec-btn:hover { border-color: var(--accent); color: #93c5fd; }
     .toast { font-size: 13px; color: var(--green); font-weight: 600; }
     .warn-text { font-size: 12.5px; color: #fcd34d; font-weight: 500; }
 
     @media (max-width: 860px) {
-      .tiers { grid-template-columns: repeat(2, 1fr); }
-      .grid-2 { grid-template-columns: 1fr; }
+      .tiers, .grid-2 { grid-template-columns: 1fr; }
       .hero { flex-direction: column; align-items: flex-start; }
+      .log-row { grid-template-columns: 58px 58px 1fr; }
     }
   </style>
 </head>
@@ -221,17 +265,19 @@
       <div class="logo">K</div>
       <div>
         <div class="brand-title">Kirill <span id="app-ver" style="font-size:12px;color:var(--muted);font-weight:500;"></span></div>
-        <div class="brand-sub">5-Tier Hybrid Core</div>
+        <div class="brand-sub">3-Tier Hybrid Core</div>
       </div>
     </div>
     <div class="nav">
       <button class="tab-btn active" onclick="switchTab('home', this)">Главная</button>
+      <button class="tab-btn" onclick="switchTab('processes', this)">Приложения и процессы</button>
       <button class="tab-btn" onclick="switchTab('settings', this)">Настройки и обновления</button>
       <button class="quit-btn" onclick="quitApp()">Выход</button>
     </div>
   </header>
 
   <main>
+    <!-- ГЛАВНАЯ -->
     <section id="view-home" class="view active">
       <div class="hero">
         <div>
@@ -239,15 +285,13 @@
             <span id="status-dot" class="dot"></span>
             <span id="status-text">Подключение...</span>
           </div>
-          <div id="status-meta" class="meta">5-уровневый маршрутизатор Kirill</div>
+          <div id="status-meta" class="meta">3-уровневый маршрутизатор: Tier 0 (Прямой) • Tier 2 (Zapret) • Tier 3 (Туннель)</div>
         </div>
         <button id="power-btn" class="power-btn off" onclick="toggleEngine()">Подключить</button>
       </div>
 
       <div id="admin-banner" class="banner" style="display:none;">
-        <div>
-          <strong>Нужны права администратора для Tier 2 (winws + WinDivert).</strong> Без них пакетный обход YouTube и Discord не сможет перехватывать трафик.
-        </div>
+        <div><strong>Нужны права администратора для Tier 2 (Zapret / WinDivert).</strong> Без них обход YouTube и Discord не сможет перехватывать пакеты.</div>
         <button onclick="elevateAdmin()">Запустить от админа</button>
       </div>
 
@@ -270,64 +314,90 @@
         <div class="tier-card">
           <div class="tier-head"><span class="tier-tag t0">Tier 0</span><span>Активен</span></div>
           <div class="tier-title">Прямой выход</div>
-          <div class="tier-desc">Сайты .ru, банки и локальная сеть на полной скорости.</div>
-        </div>
-        <div class="tier-card">
-          <div class="tier-head"><span class="tier-tag t1">Tier 1</span><span id="st-t1">Загрузка...</span></div>
-          <div class="tier-title">TLS-разрез</div>
-          <div class="tier-desc">RuTracker и сайты списка Tier 1 через точечный proxy.pac.</div>
+          <div class="tier-desc">Сайты .ru, .рф, банки, локальная сеть и ресурсы без обхода. Отображаются в журнале напрямую.</div>
         </div>
         <div class="tier-card">
           <div class="tier-head"><span class="tier-tag t2">Tier 2</span><span id="st-t2">Загрузка...</span></div>
-          <div class="tier-title">winws (Zapret)</div>
-          <div id="st-t2-desc" class="tier-desc">YouTube и Discord напрямую через драйвер WinDivert.</div>
+          <div class="tier-title">Zapret (winws)</div>
+          <div id="st-t2-desc" class="tier-desc">YouTube, Discord и домены, работающие на технологии Zapret без расхода VPN-трафика.</div>
         </div>
         <div class="tier-card">
-          <div class="tier-head"><span class="tier-tag t3">Tier 3</span><span id="st-t3">Отключён</span></div>
-          <div class="tier-title">CF Worker</div>
-          <div class="tier-desc">Опциональный бесплатный WebSocket-шлюз.</div>
-        </div>
-        <div class="tier-card">
-          <div class="tier-head"><span class="tier-tag t4">Tier 4</span><span id="st-t4">Не задан</span></div>
-          <div class="tier-title">VLESS Reality</div>
-          <div id="st-t4-desc" class="tier-desc">Etsy, Gemini, Telegram, WhatsApp, Spotify и геоблоки.</div>
+          <div class="tier-head"><span class="tier-tag t3">Tier 3</span><span id="st-t3">Не задан</span></div>
+          <div class="tier-title">Туннель (VLESS)</div>
+          <div id="st-t3-desc" class="tier-desc">Etsy, Gemini, Telegram, Spotify и резерв для страниц/процессов, если Zapret тормозит.</div>
         </div>
       </div>
 
       <div class="panel">
         <div class="panel-head">
-          <span>Журнал подключений (Tier 1 / Tier 3 / Tier 4)</span>
-          <span id="log-count" style="color:var(--muted); font-weight:400; font-size:12px;">0 событий</span>
+          <span>Живой журнал обращений <span id="log-count" style="color:var(--muted);font-weight:400;font-size:12px;">(0)</span></span>
+          <div class="toolbar">
+            <input type="text" id="log-search" placeholder="Поиск по домену или процессу..." oninput="renderLogs()" />
+            <select id="log-tier-filter" onchange="renderLogs()">
+              <option value="all">Все уровни</option>
+              <option value="Tier 0">Только Tier 0</option>
+              <option value="Tier 2">Только Tier 2</option>
+              <option value="Tier 3">Только Tier 3</option>
+              <option value="FAIL">Только ошибки</option>
+            </select>
+          </div>
         </div>
         <div id="log-list" class="log-list">
-          <div style="padding:18px; color:var(--muted);">Ожидание трафика Tier 1/3/4... Сайты Tier 0 (.ru) и Tier 2 (YouTube/Discord) идут напрямую мимо прокси для максимальной скорости.</div>
+          <div style="padding:18px; color:var(--muted);">Ожидание подключений... Откройте любой сайт в браузере — здесь отобразятся Tier 0, Tier 2 и Tier 3 с переключателями.</div>
         </div>
       </div>
     </section>
 
-    <section id="view-settings" class="view">
-      <!-- TIER 1: TLS-РАЗРЕЗ -->
-      <div class="card">
-        <h3><span class="tier-tag t1">Tier 1</span> Лёгкий TLS-разрез (RuTracker и сайты за Cloudflare)</h3>
-        <p class="sub">Направляет выбранные сайты через быстрый Go-разрез TLS (<code>desync.go</code>) по точечному <code>proxy.pac</code> и автоматически исключает их из <code>winws</code>, чтобы пакеты не конфликтовали.</p>
-
-        <label class="field">Встроенные / серверные домены Tier 1</label>
-        <div id="tier1-builtin-chips" class="chips"></div>
-
-        <label class="field">Ваши дополнительные домены для Tier 1 (по одному в строке)</label>
-        <textarea id="cfg-tier1-custom" class="domainbox" placeholder="example.org&#10;site2.com"></textarea>
-
-        <div class="actions">
-          <button class="sec-btn" onclick="testTier1()">Проверить Tier 1 (RuTracker)</button>
-          <span id="tier1-test-status" class="warn-text"></span>
+    <!-- ПРИЛОЖЕНИЯ И ПРОЦЕССЫ -->
+    <section id="view-processes" class="view">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span>Дерево приложений и процессов</span>
+            <div id="proc-summary" style="font-size:11.5px; color:var(--muted); font-weight:400; margin-top:2px;">
+              Раскройте дерево приложения, чтобы переключить режим для каждого дочернего процесса отдельно
+            </div>
+          </div>
+          <div class="toolbar">
+            <input type="text" id="proc-search" placeholder="Поиск процесса или PID..." oninput="renderProcessTree()" />
+            <label class="row-check" style="margin:0; font-size:12.5px;">
+              <input type="checkbox" id="proc-net-only" checked onchange="renderProcessTree()" />
+              Только с сетью
+            </label>
+            <button class="sec-btn" onclick="refreshProcesses()">Обновить дерево</button>
+          </div>
         </div>
-        <div id="tier1-diag-box" class="diag-box"></div>
+        <div id="proc-tree" class="proc-tree">
+          <div style="padding:18px; color:var(--muted);">Загрузка дерева процессов Windows...</div>
+        </div>
+      </div>
+      <div class="tip">
+        <strong>Как работают переключатели в дереве:</strong> на верхнем уровне правило сохраняется для приложения (<code>.exe</code>) и применяется ко всей его ветке. Раскройте ветку стрелкой <code>▸</code>, чтобы задать отдельный режим (<strong>T0 / T2 / T3</strong>) конкретному дочернему процессу по его <code>PID</code>. Для переключения отдельных вкладок браузера используйте расширение <strong>Kirill Switch</strong>.
+      </div>
+    </section>
+
+    <!-- НАСТРОЙКИ И ОБНОВЛЕНИЯ -->
+    <section id="view-settings" class="view">
+      <!-- РУЧНЫЕ ПРАВИЛА ДОМЕНОВ -->
+      <div class="card">
+        <h3><span class="tier-tag t0">Правила</span> Ручные переключения доменов (из журнала и браузера)</h3>
+        <p class="sub">Сюда попадают сайты, которые вы переключили вручную между <strong>Tier 0</strong>, <strong>Tier 2 (Zapret)</strong> и <strong>Tier 3 (Туннель)</strong>.</p>
+        <div class="toolbar" style="margin-bottom:8px;">
+          <input type="text" id="quick-domain-input" placeholder="Добавить домен (напр. rutracker.org)" style="flex:1; min-width:220px;" />
+          <select id="quick-domain-mode">
+            <option value="tier3">Tier 3 (Туннель)</option>
+            <option value="tier2">Tier 2 (Zapret)</option>
+            <option value="tier0">Tier 0 (Прямой)</option>
+          </select>
+          <button class="sec-btn" onclick="addQuickDomainRule()">Добавить правило</button>
+        </div>
+        <div id="domain-rules-list" class="rules-list"></div>
       </div>
 
-      <!-- TIER 2: WINWS + WINDIVERT -->
+      <!-- TIER 2: ZAPRET (WINWS) -->
       <div class="card">
-        <h3><span class="tier-tag t2">Tier 2</span> Пакетный обход DPI — встроенный winws + WinDivert (Zapret)</h3>
-        <p class="sub">Работает на уровне драйвера Windows без прокси и VPN. Открывает YouTube (включая 4K) и Discord на полной скорости. При необходимости автоподбор сам собирает <strong>Комбо-стратегию</strong> из разных профилей. База стратегий: <strong id="strat-ver-label">v3</strong>.</p>
+        <h3><span class="tier-tag t2">Tier 2</span> Технология Zapret — встроенный winws + WinDivert</h3>
+        <p class="sub">Работает строго по списку доменов Tier 2 (YouTube, Discord и добавленные вами), не затрагивая сайты Tier 0 и Tier 3. База стратегий: <strong id="strat-ver-label">v3</strong>.</p>
 
         <label class="row-check">
           <input type="checkbox" id="cfg-winws-enabled" />
@@ -337,54 +407,105 @@
         <label class="field">Активная стратегия Tier 2</label>
         <select id="cfg-winws-strategy"></select>
 
-        <div class="actions">
+        <div class="actions" style="margin-bottom:12px;">
           <button id="autoselect-btn" class="save-btn" onclick="runAutoSelect()">Автоподбор стратегии под провайдера</button>
           <span id="autoselect-status" class="warn-text"></span>
         </div>
         <div id="autoselect-box" class="diag-box"></div>
 
+        <label class="field">Дополнительные домены для Tier 2 (Zapret, по одному в строке)</label>
+        <textarea id="cfg-tier2-custom" class="domainbox" placeholder="example.org&#10;site.net"></textarea>
+
         <div class="tip">
-          <strong>Если видео на YouTube запускается с паузой:</strong> отключите протокол QUIC в браузере — откройте <code>chrome://flags/#enable-quic</code> (в Яндекс Браузере <code>browser://flags/#enable-quic</code>), выберите <strong>Disabled</strong> и перезапустите браузер.
+          <strong>Если видео на YouTube запускается с паузой:</strong> отключите QUIC в браузере (<code>chrome://flags/#enable-quic</code> или <code>browser://flags/#enable-quic</code> → <strong>Disabled</strong> → перезапуск).
         </div>
       </div>
 
-      <!-- TIER 4: VLESS REALITY (САНКЦИИ И ГЕОБЛОКИ) -->
+      <!-- TIER 3: ТУННЕЛЬ (VLESS REALITY) -->
       <div class="card">
-        <h3><span class="tier-tag t4">Tier 4</span> VLESS Reality — зарубежные сайты, санкции и геоблоки</h3>
-        <p class="sub">Нужен для сайтов, которые сами блокируют российский IP (Etsy Sanctions Policy, Gemini 1060, ChatGPT, Spotify, Canva, Intel, Booking) и для IP-блокировок (Telegram, WhatsApp). Российские сайты (Tier 0), RuTracker (Tier 1) и YouTube/Discord (Tier 2) трафик VLESS не расходуют.</p>
+        <h3><span class="tier-tag t3">Tier 3</span> Туннель — VLESS Reality (санкции, геоблоки и резерв для Zapret)</h3>
+        <p class="sub">Открывает Etsy, Gemini (убирает 1060), ChatGPT, Telegram, WhatsApp, а также любые страницы и процессы, переведённые на <strong>T3</strong> при сбое Zapret.</p>
 
         <label class="field">Ссылка VLESS</label>
         <input type="text" id="cfg-vless" placeholder="vless://uuid@server:443?encryption=none&security=reality&sni=...&fp=chrome&pbk=...&sid=...#Kirill" />
 
         <label class="row-check">
-          <input type="checkbox" id="cfg-tier4-all-geo" />
-          Направлять <strong>все зарубежные сайты</strong> через Tier 4 (кроме .ru, .рф, банков, YouTube, Discord и списка Tier 1)
+          <input type="checkbox" id="cfg-tier3-all-geo" />
+          Направлять <strong>все зарубежные сайты</strong> через Tier 3 (кроме .ru, .рф, банков и списка Tier 2)
         </label>
 
-        <label class="field">Ваши дополнительные зарубежные домены для Tier 4 (по одному в строке)</label>
-        <textarea id="cfg-tier4-custom" class="domainbox purple" placeholder="ebay.com&#10;behance.net&#10;pinterest.com"></textarea>
+        <label class="field">Ваши дополнительные домены для Tier 3 (по одному в строке)</label>
+        <textarea id="cfg-tier3-custom" class="domainbox purple" placeholder="rutracker.org&#10;rutracker.cc&#10;ebay.com"></textarea>
 
         <details class="help">
-          <summary>Встроенные домены с геоблоком (<span id="tier4-builtin-count">0</span> шт.) и помощь по VLESS</summary>
-          <div id="tier4-builtin-chips" class="chips"></div>
+          <summary>Встроенные домены с геоблоком (<span id="tier3-builtin-count">0</span> шт.) и помощь по VLESS</summary>
+          <div id="tier3-builtin-chips" class="chips"></div>
           <ol>
-            <li>Арендуйте минимальный европейский VPS и поднимите VLESS Reality через <a href="https://amnezia.org" target="_blank">AmneziaVPN</a> или панель <a href="https://github.com/MHSanaei/3x-ui" target="_blank">3X-UI</a>.</li>
+            <li>Поднимите VLESS Reality на минимальном европейском VPS через <a href="https://amnezia.org" target="_blank">AmneziaVPN</a> или <a href="https://github.com/MHSanaei/3x-ui" target="_blank">3X-UI</a>.</li>
             <li>Вставьте ссылку <code>vless://...</code> выше и нажмите <strong>«Сохранить и применить»</strong> внизу страницы.</li>
           </ol>
+        </details>
+
+        <details class="help" style="margin-top:10px;">
+          <summary>Резервный шлюз Tier 3: Cloudflare Worker (опционально)</summary>
+          <div style="margin-top:12px;">
+            <label class="field">Режим Worker</label>
+            <select id="cfg-worker-mode" onchange="toggleWorkerField()">
+              <option value="off">Отключён (рекомендуется)</option>
+              <option value="custom">Свой личный Cloudflare Worker</option>
+            </select>
+            <div id="custom-worker-box" style="display:none;">
+              <div class="grid-2">
+                <div>
+                  <label class="field">Адрес Worker</label>
+                  <input type="text" id="cfg-custom-worker" placeholder="https://kirill.yourname.workers.dev" />
+                </div>
+                <div>
+                  <label class="field">Чистый IP Cloudflare (опционально)</label>
+                  <input type="text" id="cfg-worker-ip" placeholder="Пусто или напр. 104.17.148.22" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div>
+                  <label class="field">Личный UUID</label>
+                  <input type="text" id="cfg-worker-uuid" oninput="updateWorkerCode()" />
+                </div>
+                <div>
+                  <label class="field">Секретный путь WebSocket</label>
+                  <input type="text" id="cfg-worker-path" oninput="updateWorkerCode()" />
+                </div>
+              </div>
+              <label class="row-check">
+                <input type="checkbox" id="cfg-worker-frag" />
+                TCP-фрагментация для workers.dev
+              </label>
+              <div class="actions" style="margin-bottom:10px;">
+                <button class="sec-btn" onclick="testWorker()">Проверить Worker</button>
+                <span id="test-status" class="warn-text"></span>
+              </div>
+              <div id="diag-box" class="diag-box"></div>
+              <textarea id="worker-code" class="codebox" readonly></textarea>
+              <div class="actions">
+                <button class="sec-btn" onclick="copyWorkerCode()">Скопировать код</button>
+                <button class="sec-btn" onclick="regenerateWorker()">Сгенерировать новый</button>
+                <span id="copy-toast" class="toast"></span>
+              </div>
+            </div>
+          </div>
         </details>
       </div>
 
       <!-- ОБНОВЛЕНИЯ С СЕРВЕРА -->
       <div class="card">
-        <h3><span class="tier-tag t0">Updates</span> Обновления программы, стратегий и доменов Tier 1 с вашего сервера</h3>
-        <p class="sub">Загрузите на свой хостинг файл <code>manifest.json</code> (и при необходимости новый <code>Kirill.exe</code>). Kirill сам проверяет обновления при запуске и применяет свежие стратегии и список доменов в 1 клик.</p>
+        <h3><span class="tier-tag t0">Updates</span> Обновления программы и стратегий с вашего сервера</h3>
+        <p class="sub">Загрузите на свой хостинг <code>manifest.json</code> (и новый <code>Kirill.exe</code>). Kirill проверяет обновления при запуске и применяет их в 1 клик.</p>
 
         <label class="field">Адрес файла manifest.json на вашем сервере</label>
         <input type="text" id="cfg-update-url" placeholder="https://ваш-домен.ru/kirill/manifest.json" />
 
         <label class="row-check">
           <input type="checkbox" id="cfg-auto-update" />
-          Проверять обновления программы и конфигураций при запуске
+          Проверять обновления программы и стратегий при запуске
         </label>
 
         <div class="actions">
@@ -392,102 +513,6 @@
           <span id="update-check-status" class="warn-text"></span>
         </div>
         <div id="update-box" class="diag-box"></div>
-
-        <details class="help">
-          <summary>Шаблон manifest.json для вашего сервера</summary>
-          <ol>
-            <li>Залейте файл <code>manifest.json</code> на ваш хостинг (например, <code>https://ваш-домен.ru/kirill/manifest.json</code>).</li>
-            <li>Для обновления <strong>Kirill.exe</strong> — положите новый бинарник рядом и поднимите <code>"app_version"</code>.</li>
-            <li>Для обновления <strong>стратегий Tier 2</strong> и списка <strong>доменов Tier 1</strong> без переустановки `.exe` — увеличьте <code>"strategies_version"</code>.</li>
-          </ol>
-          <textarea class="codebox" readonly>{
-  "app_version": "0.4.0",
-  "download_url": "https://ваш-домен.ru/kirill/Kirill.exe",
-  "changelog": "Новые стратегии Tier 2 и обновлённый список Tier 1.",
-  "strategies_version": 4,
-  "tier1_domains": [
-    "rutracker.org",
-    "rutracker.cc",
-    "rutracker.nl",
-    "t-ru.org",
-    "nnmclub.to",
-    "rutor.info",
-    "flibusta.is"
-  ],
-  "strategies": [
-    {
-      "id": "hostfakesplit-ts",
-      "name": "1. HostFakeSplit + TS/MD5Sig",
-      "args": [
-        "--wf-tcp=80,443,8443", "--wf-udp=443,50000-50100",
-        "--filter-udp=443", "--hostlist-exclude={BIN}/exclude.txt",
-        "--dpi-desync=fake", "--dpi-desync-repeats=6",
-        "--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
-        "--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
-        "--dpi-desync=hostfakesplit", "--dpi-desync-repeats=4",
-        "--dpi-desync-fooling=ts,md5sig", "--dpi-desync-hostfakesplit-mod=host=ozon.ru"
-      ]
-    }
-  ]
-}</textarea>
-        </details>
-      </div>
-
-      <!-- TIER 3: CF WORKER -->
-      <div class="card">
-        <h3><span class="tier-tag t3">Tier 3</span> Cloudflare Worker (опциональный резерв)</h3>
-        <p class="sub">По умолчанию отключён, так как многие провайдеры режут IP Cloudflare на 16 КБ. Включайте только при необходимости.</p>
-
-        <label class="field">Режим Worker</label>
-        <select id="cfg-worker-mode" onchange="toggleWorkerField()">
-          <option value="off">Отключён (рекомендуется)</option>
-          <option value="custom">Свой личный Cloudflare Worker</option>
-        </select>
-
-        <div id="custom-worker-box" style="display:none;">
-          <div class="grid-2">
-            <div>
-              <label class="field">Адрес вашего Worker</label>
-              <input type="text" id="cfg-custom-worker" placeholder="https://kirill-cat.snertletv.workers.dev" />
-            </div>
-            <div>
-              <label class="field">Чистый IP Cloudflare (необязательно)</label>
-              <input type="text" id="cfg-worker-ip" placeholder="Пусто или напр. 104.17.148.22" />
-            </div>
-          </div>
-
-          <div class="grid-2">
-            <div>
-              <label class="field">Личный UUID</label>
-              <input type="text" id="cfg-worker-uuid" oninput="updateWorkerCode()" />
-            </div>
-            <div>
-              <label class="field">Секретный путь WebSocket</label>
-              <input type="text" id="cfg-worker-path" oninput="updateWorkerCode()" />
-            </div>
-          </div>
-
-          <label class="row-check">
-            <input type="checkbox" id="cfg-worker-frag" />
-            TCP-фрагментация для workers.dev
-          </label>
-
-          <div class="actions" style="margin-bottom:10px;">
-            <button class="sec-btn" onclick="testWorker()">Проверить Worker</button>
-            <span id="test-status" class="warn-text"></span>
-          </div>
-          <div id="diag-box" class="diag-box"></div>
-
-          <details class="help">
-            <summary>Генератор кода Cloudflare Worker</summary>
-            <textarea id="worker-code" class="codebox" readonly></textarea>
-            <div class="actions">
-              <button class="sec-btn" onclick="copyWorkerCode()">Скопировать код</button>
-              <button class="sec-btn" onclick="regenerateWorker()">Сгенерировать новый</button>
-              <span id="copy-toast" class="toast"></span>
-            </div>
-          </details>
-        </div>
       </div>
 
       <!-- СИСТЕМНЫЕ НАСТРОЙКИ -->
@@ -495,21 +520,21 @@
         <h3>Системные параметры Windows</h3>
         <label class="row-check">
           <input type="checkbox" id="cfg-sysproxy" />
-          Автоматически подключать точечный <code>proxy.pac</code> в Windows (нужно для Tier 1, Tier 3 и Tier 4; Tier 0 и Tier 2 идут напрямую)
+          Автоматически подключать сквозной <code>proxy.pac</code> в Windows (нужно для журнала Tier 0 / Tier 2 / Tier 3 и переключения по страницам/процессам)
         </label>
         <label class="row-check">
           <input type="checkbox" id="cfg-autoport" />
           Автоматически подбирать свободный порт, если 10808 занят
         </label>
         <details class="help" style="margin-bottom:14px;">
-          <summary>Дополнительно: внешний HTTP-прокси (вместо VLESS)</summary>
+          <summary>Дополнительно: внешний HTTP-прокси (вместо VLESS для Tier 3)</summary>
           <div style="margin-top:10px;">
             <input type="text" id="cfg-http-proxy" placeholder="127.0.0.1:2080 или login:pass@ip:port" />
           </div>
         </details>
         <div class="actions">
           <button class="save-btn" onclick="saveConfig()">Сохранить и применить</button>
-          <button class="sec-btn" onclick="clearCache()">Очистить кэш сайтов</button>
+          <button class="sec-btn" onclick="clearCache()">Очистить кэш</button>
           <span id="save-toast" class="toast"></span>
         </div>
       </div>
@@ -518,19 +543,30 @@
 
   <script>
     let cachedStrategiesKey = '';
-    let cachedBuiltinKey = '';
-    let cachedTier4Key = '';
+    let cachedTier3Key = '';
     let selectedStrategyFromConfig = '';
+    let latestLogs = [];
+    let latestDomainRules = {};
+    let latestProcTree = [];
+    let latestProcRules = {};
+    const expandedPids = new Set();
+
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
 
     function switchTab(name, btn) {
       document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
       document.getElementById('view-' + name).classList.add('active');
       if (btn) btn.classList.add('active');
+      if (name === 'processes') refreshProcesses();
     }
 
     function openSettings() {
-      const btn = document.querySelectorAll('.tab-btn')[1];
+      const btn = document.querySelectorAll('.tab-btn')[2];
       switchTab('settings', btn);
     }
 
@@ -546,98 +582,285 @@
       if (key !== cachedStrategiesKey) {
         cachedStrategiesKey = key;
         const prev = preferredId || sel.value || selectedStrategyFromConfig;
-        sel.innerHTML = list.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
-        if (prev && list.some(s => s.id === prev)) {
-          sel.value = prev;
-        }
+        sel.innerHTML = list.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+        if (prev && list.some(s => s.id === prev)) sel.value = prev;
       } else if (preferredId && list.some(s => s.id === preferredId)) {
         sel.value = preferredId;
       }
     }
 
-    function renderBuiltinTier1(list) {
+    function renderBuiltinTier3(list) {
       if (!Array.isArray(list)) return;
       const key = list.join(',');
-      if (key === cachedBuiltinKey) return;
-      cachedBuiltinKey = key;
-      document.getElementById('tier1-builtin-chips').innerHTML =
-        list.map(d => `<span class="chip">${d}</span>`).join('');
+      if (key === cachedTier3Key) return;
+      cachedTier3Key = key;
+      document.getElementById('tier3-builtin-count').textContent = list.length;
+      document.getElementById('tier3-builtin-chips').innerHTML =
+        list.map(d => `<span class="chip">${esc(d)}</span>`).join('');
     }
 
-    function renderBuiltinTier4(list) {
-      if (!Array.isArray(list)) return;
-      const key = list.join(',');
-      if (key === cachedTier4Key) return;
-      cachedTier4Key = key;
-      document.getElementById('tier4-builtin-count').textContent = list.length;
-      document.getElementById('tier4-builtin-chips').innerHTML =
-        list.map(d => `<span class="chip t4-chip">${d}</span>`).join('');
+    function renderModeButtons(attrs, activeMode, isInherited) {
+      const modes = [
+        { v: '', label: 'Авто', cls: 'active-auto' },
+        { v: 'tier0', label: 'T0', cls: 'active-t0' },
+        { v: 'tier2', label: 'T2', cls: 'active-t2' },
+        { v: 'tier3', label: 'T3', cls: 'active-t3' }
+      ];
+      return '<span class="seg">' + modes.map(m => {
+        const isAct = (activeMode || '') === m.v;
+        const cls = isAct ? (m.cls + (isInherited && m.v !== '' ? ' inherited' : '')) : '';
+        return `<button class="seg-btn ${cls}" ${attrs} data-mode="${m.v}">${m.label}</button>`;
+      }).join('') + '</span>';
     }
+
+    function renderLogs() {
+      const q = (document.getElementById('log-search').value || '').trim().toLowerCase();
+      const filterTier = document.getElementById('log-tier-filter').value;
+      const filtered = (latestLogs || []).filter(item => {
+        if (filterTier !== 'all' && item.tier !== filterTier) return false;
+        if (!q) return true;
+        return (item.domain || '').toLowerCase().includes(q) ||
+               (item.process || '').toLowerCase().includes(q) ||
+               String(item.pid || '').includes(q);
+      });
+
+      document.getElementById('log-count').textContent = `(${filtered.length})`;
+      const list = document.getElementById('log-list');
+      if (filtered.length === 0) {
+        list.innerHTML = '<div style="padding:18px; color:var(--muted);">Нет записей по текущему фильтру.</div>';
+        return;
+      }
+
+      list.innerHTML = filtered.map(item => {
+        let cls = 'b-info';
+        if (item.tier === 'Tier 0') cls = 't0';
+        else if (item.tier === 'Tier 2') cls = 't2';
+        else if (item.tier === 'Tier 3') cls = 't3';
+        else if (item.tier === 'FAIL') cls = 'b-fail';
+
+        const procTag = item.process
+          ? `<span class="proc-pill" title="${esc(item.process_key || item.process)}">${esc(item.process)}${item.pid ? ' #' + item.pid : ''}</span>`
+          : '';
+        const detail = item.detail ? `<span class="log-detail">${esc(item.detail)}</span>` : '';
+
+        let controls = '';
+        if (item.domain && item.domain !== 'system' && !item.domain.includes('\\')) {
+          const dom = item.domain.toLowerCase();
+          const activeRule = latestDomainRules[dom] || '';
+          controls = renderModeButtons(`data-action="set-domain" data-domain="${esc(dom)}"`, activeRule, false);
+        }
+
+        return `<div class="log-row">
+          <span class="log-time">${esc(item.time)}</span>
+          <span class="badge ${cls}">${esc(item.tier)}</span>
+          <span class="log-main">
+            <span class="log-domain" title="${esc(item.domain)}">${esc(item.domain)}</span>
+            ${procTag}${detail}
+          </span>
+          <span>${controls}</span>
+        </div>`;
+      }).join('');
+    }
+
+    function renderDomainRules() {
+      const box = document.getElementById('domain-rules-list');
+      const keys = Object.keys(latestDomainRules || {}).sort();
+      if (keys.length === 0) {
+        box.innerHTML = '<div style="font-size:12.5px; color:var(--muted);">Пока нет ручных правил — переключите любой сайт в журнале или в расширении браузера.</div>';
+        return;
+      }
+      box.innerHTML = keys.map(d => {
+        const m = latestDomainRules[d];
+        return `<div class="rule-row">
+          <span>${esc(d)}</span>
+          ${renderModeButtons(`data-action="set-domain" data-domain="${esc(d)}"`, m, false)}
+        </div>`;
+      }).join('');
+    }
+
+    async function setDomainRule(domain, mode) {
+      const res = await fetch('/api/rule/domain', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ domain, mode })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        latestDomainRules = data.domain_rules || {};
+        renderLogs();
+        renderDomainRules();
+      }
+    }
+
+    async function addQuickDomainRule() {
+      const inp = document.getElementById('quick-domain-input');
+      const mode = document.getElementById('quick-domain-mode').value;
+      const d = (inp.value || '').trim();
+      if (!d) return;
+      await setDomainRule(d, mode);
+      inp.value = '';
+    }
+
+    // Дерево процессов
+    function collectPids(node) {
+      const out = [node.pid];
+      if (Array.isArray(node.children)) {
+        for (const ch of node.children) out.push(...collectPids(ch));
+      }
+      return out;
+    }
+
+    function nodeMatchesFilter(node, q, netOnly) {
+      const selfMatch = !q ||
+        (node.name || '').toLowerCase().includes(q) ||
+        (node.path || '').toLowerCase().includes(q) ||
+        String(node.pid).includes(q);
+      const childMatches = (node.children || []).some(ch => nodeMatchesFilter(ch, q, netOnly));
+      if (netOnly && !node.has_net) return false;
+      return selfMatch || childMatches;
+    }
+
+    function renderNodeHTML(node, depth, q, netOnly) {
+      if (!nodeMatchesFilter(node, q, netOnly)) return '';
+      const children = (node.children || []).filter(ch => nodeMatchesFilter(ch, q, netOnly));
+      const hasChildren = children.length > 0;
+      const isExpanded = hasChildren && (expandedPids.has(node.pid) || q.length > 0);
+
+      const pidKey = 'pid:' + node.pid;
+      const pidRule = latestProcRules[pidKey] || '';
+      const appRule = latestProcRules[(node.rule_key || '').toLowerCase()] || '';
+      const activeMode = pidRule || appRule || '';
+      const inherited = !pidRule && !!appRule && depth > 0;
+
+      const isRootScope = depth === 0;
+      const scopeAttr = isRootScope
+        ? `data-action="set-proc" data-scope="app" data-key="${esc(node.rule_key)}" data-pid="${node.pid}" data-pids="${collectPids(node).join(',')}"`
+        : `data-action="set-proc" data-scope="pid" data-pid="${node.pid}"`;
+
+      const scopeBadge = isRootScope
+        ? `<span class="scope-tag" title="Применяется ко всему приложению и сохраняется">.exe</span>`
+        : `<span class="scope-tag pid-tag" title="Отдельный дочерний процесс (текущая сессия)">PID</span>`;
+
+      const expHTML = hasChildren
+        ? `<button class="exp-btn" data-action="toggle-expand" data-pid="${node.pid}">${isExpanded ? '▾' : '▸'}</button>`
+        : `<span class="exp-spacer"></span>`;
+
+      const childCount = hasChildren ? ` (${children.length})` : '';
+
+      let html = `<div class="proc-row" style="padding-left:${14 + depth * 22}px;">
+        <div class="proc-left">
+          ${expHTML}
+          <span class="net-dot ${node.has_net ? 'active' : ''}" title="${node.has_net ? 'Есть активные TCP-соединения' : 'Нет активной сети'}"></span>
+          <span class="proc-name" title="${esc(node.path || node.name)}">${esc(node.name)}${childCount}</span>
+          <span class="proc-meta">#${node.pid}</span>
+          ${scopeBadge}
+        </div>
+        <div>${renderModeButtons(scopeAttr, activeMode, inherited)}</div>
+      </div>`;
+
+      if (isExpanded) {
+        for (const ch of children) {
+          html += renderNodeHTML(ch, depth + 1, q, netOnly);
+        }
+      }
+      return html;
+    }
+
+    function renderProcessTree() {
+      const q = (document.getElementById('proc-search').value || '').trim().toLowerCase();
+      const netOnly = document.getElementById('proc-net-only').checked;
+      const box = document.getElementById('proc-tree');
+
+      const chunks = (latestProcTree || []).map(r => renderNodeHTML(r, 0, q, netOnly)).filter(Boolean);
+      if (chunks.length === 0) {
+        box.innerHTML = '<div style="padding:18px; color:var(--muted);">Нет процессов по фильтру. Снимите галочку «Только с сетью» или нажмите «Обновить дерево».</div>';
+        return;
+      }
+      box.innerHTML = chunks.join('');
+    }
+
+    async function refreshProcesses() {
+      try {
+        const res = await fetch('/api/processes');
+        if (!res.ok) return;
+        const data = await res.json();
+        latestProcTree = data.tree || [];
+        latestProcRules = data.rules || {};
+        renderProcessTree();
+      } catch (e) {}
+    }
+
+    async function setProcessRule(scope, key, pid, pids, mode) {
+      const payload = { scope, mode };
+      if (scope === 'pid') {
+        payload.pid = Number(pid);
+      } else {
+        payload.key = key;
+        payload.pids = pids;
+      }
+      const res = await fetch('/api/rule/process', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        latestProcRules = data.process_rules || {};
+        renderProcessTree();
+      }
+    }
+
+    // Делегирование кликов (безопасно для Windows-путей с обратными слешами)
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const act = btn.dataset.action;
+      if (act === 'set-domain') {
+        setDomainRule(btn.dataset.domain, btn.dataset.mode);
+      } else if (act === 'toggle-expand') {
+        const pid = Number(btn.dataset.pid);
+        if (expandedPids.has(pid)) expandedPids.delete(pid);
+        else expandedPids.add(pid);
+        renderProcessTree();
+      } else if (act === 'set-proc') {
+        const pids = (btn.dataset.pids || '').split(',').map(Number).filter(Boolean);
+        setProcessRule(btn.dataset.scope, btn.dataset.key || '', btn.dataset.pid || 0, pids, btn.dataset.mode);
+      }
+    });
 
     function buildWorkerScript(uuid, secretPath) {
       const safeUUID = (uuid || '').trim();
       let safePath = (secretPath || '/').trim();
       if (!safePath.startsWith('/')) safePath = '/' + safePath;
-
       return [
         "import { connect } from 'cloudflare:sockets';",
-        "",
         "const USER_ID = '" + safeUUID + "';",
         "const SECRET_PATH = '" + safePath + "';",
-        "",
-        "async function toBytes(payload) {",
-        "  if (payload instanceof ArrayBuffer) return new Uint8Array(payload);",
-        "  if (ArrayBuffer.isView(payload)) return new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength);",
-        "  if (payload instanceof Blob) return new Uint8Array(await payload.arrayBuffer());",
-        "  return new TextEncoder().encode(String(payload));",
-        "}",
-        "",
-        "export default {",
-        "  async fetch(request) {",
-        "    const url = new URL(request.url);",
-        "    if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket' || url.pathname !== SECRET_PATH) {",
-        "      return new Response('Not Found', { status: 404 });",
-        "    }",
-        "    if (request.headers.get('X-Kirill-Key') !== USER_ID) {",
-        "      return new Response('Forbidden', { status: 403 });",
-        "    }",
-        "    const hostname = url.searchParams.get('host');",
-        "    const port = parseInt(url.searchParams.get('port') || '443', 10);",
-        "    if (!hostname || !port || port < 1 || port > 65535) {",
-        "      return new Response('Bad Request', { status: 400 });",
-        "    }",
-        "    const [client, server] = Object.values(new WebSocketPair());",
-        "    server.binaryType = 'arraybuffer';",
-        "    server.accept();",
-        "    let remote;",
-        "    try { remote = connect({ hostname, port }); } catch (err) {",
-        "      server.close(4000, ('connect: ' + (err && err.message ? err.message : err)).slice(0, 100));",
-        "      return new Response(null, { status: 101, webSocket: client });",
-        "    }",
-        "    const writer = remote.writable.getWriter();",
-        "    let chain = Promise.resolve();",
-        "    server.addEventListener('message', (e) => {",
-        "      chain = chain.then(async () => {",
-        "        const data = await toBytes(e.data);",
-        "        if (data.byteLength > 0) await writer.write(data);",
-        "      }).catch(() => { try { server.close(4000, 'write err'); } catch {} });",
-        "    });",
-        "    server.addEventListener('close', () => { try { remote.close(); } catch {} });",
-        "    remote.readable.pipeTo(new WritableStream({",
-        "      write(chunk) { server.send(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)); },",
-        "      close() { try { server.close(1000, 'done'); } catch {} },",
-        "      abort() { try { server.close(4000, 'abort'); } catch {} }",
-        "    })).catch(() => { try { server.close(4000, 'remote err'); } catch {} });",
-        "    return new Response(null, { status: 101, webSocket: client });",
-        "  }",
-        "};"
+        "async function toBytes(p){if(p instanceof ArrayBuffer)return new Uint8Array(p);if(ArrayBuffer.isView(p))return new Uint8Array(p.buffer,p.byteOffset,p.byteLength);if(p instanceof Blob)return new Uint8Array(await p.arrayBuffer());return new TextEncoder().encode(String(p));}",
+        "export default { async fetch(request) {",
+        "  const url = new URL(request.url);",
+        "  if ((request.headers.get('Upgrade')||'').toLowerCase()!=='websocket'||url.pathname!==SECRET_PATH) return new Response('Not Found',{status:404});",
+        "  if (request.headers.get('X-Kirill-Key')!==USER_ID) return new Response('Forbidden',{status:403});",
+        "  const hostname = url.searchParams.get('host');",
+        "  const port = parseInt(url.searchParams.get('port')||'443',10);",
+        "  if (!hostname||!port||port<1||port>65535) return new Response('Bad Request',{status:400});",
+        "  const [client,server] = Object.values(new WebSocketPair());",
+        "  server.binaryType='arraybuffer'; server.accept();",
+        "  let remote; try { remote = connect({hostname,port}); } catch(err){ server.close(4000,String(err).slice(0,100)); return new Response(null,{status:101,webSocket:client}); }",
+        "  const writer = remote.writable.getWriter(); let chain = Promise.resolve();",
+        "  server.addEventListener('message', e => { chain = chain.then(async()=>{ const d=await toBytes(e.data); if(d.byteLength>0) await writer.write(d); }).catch(()=>{try{server.close(4000,'err');}catch{}}); });",
+        "  server.addEventListener('close', ()=>{try{remote.close();}catch{}});",
+        "  remote.readable.pipeTo(new WritableStream({ write(c){server.send(c instanceof Uint8Array?c:new Uint8Array(c));}, close(){try{server.close(1000,'done');}catch{}}, abort(){try{server.close(4000,'abort');}catch{}} })).catch(()=>{try{server.close(4000,'err');}catch{}});",
+        "  return new Response(null,{status:101,webSocket:client});",
+        "}};"
       ].join("\n");
     }
 
     function updateWorkerCode() {
-      const uuid = document.getElementById('cfg-worker-uuid').value;
-      const path = document.getElementById('cfg-worker-path').value;
-      document.getElementById('worker-code').value = buildWorkerScript(uuid, path);
+      document.getElementById('worker-code').value = buildWorkerScript(
+        document.getElementById('cfg-worker-uuid').value,
+        document.getElementById('cfg-worker-path').value
+      );
     }
 
     async function regenerateWorker() {
@@ -651,14 +874,9 @@
 
     async function copyWorkerCode() {
       const code = document.getElementById('worker-code').value;
-      try {
-        await navigator.clipboard.writeText(code);
-        document.getElementById('copy-toast').textContent = 'Скопировано!';
-      } catch (e) {
-        document.getElementById('worker-code').select();
-        document.execCommand('copy');
-        document.getElementById('copy-toast').textContent = 'Скопировано!';
-      }
+      try { await navigator.clipboard.writeText(code); }
+      catch (e) { document.getElementById('worker-code').select(); document.execCommand('copy'); }
+      document.getElementById('copy-toast').textContent = 'Скопировано!';
       setTimeout(() => document.getElementById('copy-toast').textContent = '', 2500);
     }
 
@@ -666,25 +884,6 @@
       await fetch('/api/elevate', { method: 'POST' });
       document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:#8b9bb4;font-family:Segoe UI,sans-serif;">Подтвердите запрос Windows UAC — Kirill откроется с правами администратора.</div>';
       setTimeout(() => window.close(), 1200);
-    }
-
-    async function testTier1() {
-      const st = document.getElementById('tier1-test-status');
-      const box = document.getElementById('tier1-diag-box');
-      st.textContent = 'Сохраняю список и проверяю RuTracker через Tier 1...';
-      box.style.display = 'none';
-      await saveConfig();
-      await new Promise(r => setTimeout(r, 350));
-      try {
-        const res = await fetch('/api/test-tier1');
-        const data = await res.json();
-        st.textContent = '';
-        box.textContent = data.report || 'Нет ответа';
-        box.className = 'diag-box ' + (data.ok ? 'ok' : 'fail');
-        box.style.display = 'block';
-      } catch (e) {
-        st.textContent = 'Ошибка проверки Tier 1';
-      }
     }
 
     async function runAutoSelect() {
@@ -727,14 +926,13 @@
           box.textContent = u.error;
           box.className = 'diag-box fail';
         } else {
-          const lines = [];
-          lines.push('Проверка выполнена в ' + u.checked_at);
+          const lines = ['Проверка выполнена в ' + u.checked_at];
           lines.push(u.app_update_avail
             ? '• Новая версия программы: v' + u.remote_app_version + (u.changelog ? ' (' + u.changelog + ')' : '')
-            : '• Программа актуальна (на сервере: ' + (u.remote_app_version || 'не указано') + ')');
+            : '• Программа актуальна');
           lines.push(u.strat_update_avail
-            ? '• Новые стратегии и домены: v' + u.remote_strat_ver + ' (' + u.remote_strat_count + ' шт.) — можно применить на Главной!'
-            : '• База стратегий и доменов актуальна');
+            ? '• Новые стратегии Tier 2: v' + u.remote_strat_ver + ' (' + u.remote_strat_count + ' шт.)'
+            : '• База стратегий актуальна');
           box.textContent = lines.join('\n');
           box.className = 'diag-box ok';
         }
@@ -749,9 +947,8 @@
       const res = await fetch('/api/update/apply-strategies', { method: 'POST' });
       if (res.ok) {
         const data = await res.json();
-        alert('Установлена база стратегий v' + data.version + ' (' + data.count + ' шт.). Запустите «Автоподбор стратегии» в Настройках.');
+        alert('Установлена база стратегий v' + data.version + ' (' + data.count + ' шт.).');
         cachedStrategiesKey = '';
-        cachedBuiltinKey = '';
         refreshStatus();
       }
     }
@@ -772,7 +969,6 @@
           btn.textContent = 'Обновить и перезапустить';
         }
       } catch (e) {
-        alert('Ошибка скачивания обновления');
         btn.disabled = false;
         btn.textContent = 'Обновить и перезапустить';
       }
@@ -800,9 +996,9 @@
     async function loadConfig() {
       const res = await fetch('/api/config');
       const cfg = await res.json();
-      document.getElementById('cfg-tier1-custom').value = (cfg.tier1_custom_domains || []).join('\n');
-      document.getElementById('cfg-tier4-custom').value = (cfg.tier4_custom_domains || []).join('\n');
-      document.getElementById('cfg-tier4-all-geo').checked = !!cfg.tier4_all_geo;
+      document.getElementById('cfg-tier2-custom').value = (cfg.tier2_custom_domains || []).join('\n');
+      document.getElementById('cfg-tier3-custom').value = (cfg.tier3_custom_domains || []).join('\n');
+      document.getElementById('cfg-tier3-all-geo').checked = !!cfg.tier3_all_geo;
       document.getElementById('cfg-winws-enabled').checked = !!cfg.winws_enabled;
       selectedStrategyFromConfig = cfg.winws_strategy_id || '';
       document.getElementById('cfg-update-url').value = cfg.update_url || '';
@@ -822,15 +1018,11 @@
     }
 
     async function saveConfig() {
-      const rawCustomT1 = document.getElementById('cfg-tier1-custom').value || '';
-      const customT1 = rawCustomT1.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
-      const rawCustomT4 = document.getElementById('cfg-tier4-custom').value || '';
-      const customT4 = rawCustomT4.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
-
+      const parseLines = (id) => (document.getElementById(id).value || '').split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
       const payload = {
-        tier1_custom_domains: customT1,
-        tier4_custom_domains: customT4,
-        tier4_all_geo: document.getElementById('cfg-tier4-all-geo').checked,
+        tier2_custom_domains: parseLines('cfg-tier2-custom'),
+        tier3_custom_domains: parseLines('cfg-tier3-custom'),
+        tier3_all_geo: document.getElementById('cfg-tier3-all-geo').checked,
         winws_enabled: document.getElementById('cfg-winws-enabled').checked,
         winws_strategy_id: document.getElementById('cfg-winws-strategy').value,
         update_url: document.getElementById('cfg-update-url').value.trim(),
@@ -864,19 +1056,10 @@
       refreshStatus();
     }
 
-    async function forceTier2(domain) {
-      await fetch('/api/force-tier2', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ domain })
-      });
-      refreshStatus();
-    }
-
     async function clearCache() {
       await fetch('/api/clear-cache', { method: 'POST' });
       const toast = document.getElementById('save-toast');
-      toast.textContent = 'Кэш маршрутов очищен';
+      toast.textContent = 'Кэш очищен';
       setTimeout(() => toast.textContent = '', 2500);
     }
 
@@ -891,11 +1074,10 @@
         const res = await fetch('/api/status');
         const data = await res.json();
 
-        document.getElementById('app-ver').textContent = 'v' + (data.version || '0.3.0');
+        document.getElementById('app-ver').textContent = 'v' + (data.version || '0.4.0');
         document.getElementById('strat-ver-label').textContent = 'v' + (data.strat_version || 3);
         populateStrategies(data.strategies, preferredStratId || '');
-        renderBuiltinTier1(data.tier1_builtin);
-        renderBuiltinTier4(data.tier4_builtin);
+        renderBuiltinTier3(data.tier3_builtin);
 
         const dot = document.getElementById('status-dot');
         const txt = document.getElementById('status-text');
@@ -906,8 +1088,9 @@
           dot.classList.add('on');
           txt.textContent = 'Защита активна';
           const parts = [];
-          if (data.pac_active) parts.push('Tier 1: proxy.pac активен');
-          if (data.winws_running) parts.push('Tier 2: ' + (data.winws_strategy || 'WinDivert'));
+          if (data.pac_active) parts.push('proxy.pac активен');
+          if (data.winws_running) parts.push('Tier 2: ' + (data.winws_strategy || 'Zapret'));
+          if (data.tunnel_active) parts.push('Tier 3: ' + data.tunnel_status);
           if (data.listen_addr) parts.push('Шлюз: ' + data.listen_addr);
           meta.textContent = parts.join(' • ');
           btn.className = 'power-btn on';
@@ -920,20 +1103,19 @@
           btn.textContent = 'Подключить';
         }
 
-        document.getElementById('st-t1').textContent = data.tier1_status || 'Отключён';
         document.getElementById('st-t2').textContent = data.winws_status || 'Отключён';
         document.getElementById('st-t2-desc').textContent = data.winws_running
           ? 'Активна: ' + data.winws_strategy
-          : 'YouTube и Discord напрямую через драйвер WinDivert.';
-        document.getElementById('st-t3').textContent = data.worker_status;
-        document.getElementById('st-t4').textContent = data.vless_status;
-        document.getElementById('st-t4-desc').textContent = (data.vless_status === 'Активен' && data.tier4_all_geo)
-          ? 'Все зарубежные сайты (кроме .ru, YT и DC).'
-          : 'Etsy, Gemini, Telegram, WhatsApp, Spotify и геоблоки.';
+          : 'YouTube, Discord и домены, работающие на технологии Zapret.';
+
+        document.getElementById('st-t3').textContent = data.tunnel_status || 'Не задан';
+        document.getElementById('st-t3-desc').textContent = (data.tunnel_active && data.tier3_all_geo)
+          ? 'Все зарубежные сайты (кроме .ru и Tier 2).'
+          : 'Etsy, Gemini, Telegram, Spotify и резерв для страниц/процессов.';
 
         document.getElementById('admin-banner').style.display = (data.winws_enabled && !data.is_admin) ? 'flex' : 'none';
 
-        const errMsg = data.winws_error || data.tier2_error || '';
+        const errMsg = data.winws_error || data.tier3_error || '';
         const errBanner = document.getElementById('err-banner');
         if (errMsg && (!data.winws_enabled || data.is_admin)) {
           document.getElementById('err-text').textContent = errMsg;
@@ -946,7 +1128,7 @@
         const appUpd = document.getElementById('app-update-banner');
         if (upd && upd.app_update_avail) {
           document.getElementById('app-update-text').innerHTML =
-            '<strong>Доступна новая версия Kirill v' + upd.remote_app_version + '.</strong> ' + (upd.changelog || '');
+            '<strong>Доступна новая версия Kirill v' + esc(upd.remote_app_version) + '.</strong> ' + esc(upd.changelog || '');
           appUpd.style.display = 'flex';
         } else {
           appUpd.style.display = 'none';
@@ -955,38 +1137,17 @@
         const stratUpd = document.getElementById('strat-update-banner');
         if (upd && upd.strat_update_avail) {
           document.getElementById('strat-update-text').innerHTML =
-            '<strong>Доступны свежие стратегии и домены (v' + upd.remote_strat_ver + ', ' + upd.remote_strat_count + ' шт.).</strong> Обновите конфигурации без переустановки программы.';
+            '<strong>Доступны свежие стратегии Tier 2 (v' + esc(upd.remote_strat_ver) + ', ' + esc(upd.remote_strat_count) + ' шт.).</strong>';
           stratUpd.style.display = 'flex';
         } else {
           stratUpd.style.display = 'none';
         }
 
-        const logs = data.logs || [];
-        document.getElementById('log-count').textContent = logs.length + ' событий';
-        const list = document.getElementById('log-list');
-        if (logs.length === 0) {
-          list.innerHTML = '<div style="padding:18px; color:var(--muted);">Ожидание трафика Tier 1/3/4... Сайты Tier 0 (.ru) и Tier 2 (YouTube/Discord) идут напрямую мимо прокси.</div>';
-          return;
-        }
-        list.innerHTML = logs.map(item => {
-          let cls = 'b-info';
-          if (item.tier === 'Tier 0') cls = 't0';
-          else if (item.tier === 'Tier 1') cls = 't1';
-          else if (item.tier === 'Tier 2') cls = 't2';
-          else if (item.tier === 'Tier 3') cls = 't3';
-          else if (item.tier === 'Tier 4') cls = 't4';
-          else if (item.tier === 'FAIL') cls = 'b-fail';
-          const action = item.domain !== 'system'
-            ? `<button class="mini-btn" onclick="forceTier2('${item.domain.replace(/'/g, '')}')">+ Туннель</button>`
-            : '';
-          const detail = item.detail ? `<span class="log-detail">${item.detail}</span>` : '';
-          return `<div class="log-row">
-            <span class="log-time">${item.time}</span>
-            <span class="badge ${cls}">${item.tier}</span>
-            <span class="log-domain" title="${item.domain}">${item.domain}${detail}</span>
-            <span>${action}</span>
-          </div>`;
-        }).join('');
+        latestLogs = data.logs || [];
+        latestDomainRules = data.domain_rules || {};
+        latestProcRules = data.process_rules || {};
+        renderLogs();
+        renderDomainRules();
       } catch (e) {}
     }
 
