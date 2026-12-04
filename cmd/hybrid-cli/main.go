@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	_ "embed"
 	"encoding/hex"
@@ -189,7 +190,7 @@ func (a *App) StartEngine() {
 		a.tunErr = ""
 	}
 
-	eng := engine.New(engine.Config{
+	engCfg := engine.Config{
 		ListenAddr:  cfg.ListenAddr,
 		AutoPort:    cfg.AutoPort,
 		WorkerProxy: tun.WorkerProxyAddr(),
@@ -204,7 +205,12 @@ func (a *App) StartEngine() {
 				a.proxyEnabled = true
 			}
 		},
-	})
+	}
+	if tun.HasDirectWorker() {
+		engCfg.WorkerDial = tun.DialWorker
+	}
+
+	eng := engine.New(engCfg)
 	a.eng = eng
 	a.mu.Unlock()
 
@@ -282,7 +288,7 @@ func main() {
 
 		workerStatus := "Не задан"
 		workerActive := false
-		if tun != nil && tun.WorkerProxyAddr() != "" {
+		if tun != nil && tun.HasWorker() {
 			workerStatus = "Активен"
 			workerActive = true
 		} else if tun != nil && tun.WorkerError() != "" {
@@ -339,7 +345,7 @@ func main() {
 			})
 			return
 		}
-		if tun == nil || tun.WorkerProxyAddr() == "" {
+		if tun == nil || !tun.HasWorker() {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"ok":     false,
 				"report": "Шлюз Worker не запущен. Нажмите «Подключить» на главной странице. Ошибка: " + tun.WorkerError(),
@@ -352,34 +358,58 @@ func main() {
 		if !strings.Contains(directURL, "://") {
 			directURL = "https://" + directURL
 		}
-		directClient := &http.Client{
-			Timeout: 5 * time.Second,
-			Transport: &http.Transport{
-				Proxy: nil,
+		directDialer := &net.Dialer{Timeout: 5 * time.Second}
+		directTransport := &http.Transport{
+			Proxy: nil,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if ip := strings.TrimSpace(cfg.WorkerIP); ip != "" {
+					_, port, _ := net.SplitHostPort(addr)
+					if port == "" {
+						port = "443"
+					}
+					addr = net.JoinHostPort(ip, port)
+				}
+				return directDialer.DialContext(ctx, network, addr)
 			},
 		}
+		directClient := &http.Client{Timeout: 6 * time.Second, Transport: directTransport}
 		if resp, derr := directClient.Get(directURL); derr != nil {
-			lines = append(lines, fmt.Sprintf("1) Прямой доступ к workers.dev: ОШИБКА (%v)", derr))
+			lines = append(lines, fmt.Sprintf("1) Доступ к Worker: ОШИБКА (%v)", derr))
 		} else {
 			_ = resp.Body.Close()
-			lines = append(lines, fmt.Sprintf("1) Прямой доступ к workers.dev: OK (HTTP %d)", resp.StatusCode))
+			lines = append(lines, fmt.Sprintf("1) Доступ к Worker: OK (HTTP %d)", resp.StatusCode))
 		}
 
-		proxyURL, _ := url.Parse("http://" + tun.WorkerProxyAddr())
-		proxyClient := &http.Client{
-			Timeout: 10 * time.Second,
-			Transport: &http.Transport{
-				Proxy: http.ProxyURL(proxyURL),
-			},
+		var testClient *http.Client
+		if tun.HasDirectWorker() {
+			testClient = &http.Client{
+				Timeout: 10 * time.Second,
+				Transport: &http.Transport{
+					Proxy: nil,
+					DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+						return tun.DialWorker(addr)
+					},
+				},
+			}
+		} else {
+			proxyURL, _ := url.Parse("http://" + tun.WorkerProxyAddr())
+			testClient = &http.Client{
+				Timeout: 10 * time.Second,
+				Transport: &http.Transport{
+					Proxy: http.ProxyURL(proxyURL),
+				},
+			}
 		}
+
 		ok := false
 		start := time.Now()
-		resp, perr := proxyClient.Get("https://www.google.com/generate_204")
+		resp, perr := testClient.Get("https://www.google.com/generate_204")
 		if perr != nil {
 			lines = append(lines, fmt.Sprintf("2) Туннель через Worker -> Google: ОШИБКА (%v)", perr))
-			time.Sleep(150 * time.Millisecond)
-			if tail := readXrayLogTail(12); tail != "" {
-				lines = append(lines, "--- Лог Xray ---\n"+tail)
+			if !tun.HasDirectWorker() {
+				if tail := readXrayLogTail(8); tail != "" {
+					lines = append(lines, "--- Лог Xray ---\n"+tail)
+				}
 			}
 		} else {
 			_ = resp.Body.Close()
