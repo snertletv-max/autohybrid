@@ -158,6 +158,7 @@
       display: none; margin-top: 12px; padding: 12px 14px; border-radius: 10px;
       font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; line-height: 1.5;
       background: var(--bg); border: 1px solid var(--border); color: #cbd5e1;
+      max-height: 220px; overflow-y: auto;
     }
     .diag-box.ok { border-color: rgba(16,185,129,0.5); color: #6ee7b7; }
     .diag-box.fail { border-color: rgba(239,68,68,0.5); color: #fca5a5; }
@@ -273,7 +274,7 @@
     <section id="view-settings" class="view">
       <div class="card">
         <h3><span class="tier-tag t2a">Tier 2a</span> Cloudflare Worker (бесплатный канал по умолчанию)</h3>
-        <p class="sub">Используется первым при зарубежных геоблоках (Gemini, YouTube, Spotify). В этой версии включена встроенная TLS-фрагментация для обхода блокировок workers.dev.</p>
+        <p class="sub">Используется первым при зарубежных геоблоках (Gemini, YouTube, Spotify). Бесплатный лимит личного аккаунта Cloudflare — 100 000 запросов в сутки.</p>
 
         <label class="field">Режим Worker</label>
         <select id="cfg-worker-mode" onchange="toggleWorkerField()">
@@ -307,6 +308,11 @@
               <input type="text" id="cfg-worker-path" oninput="updateWorkerCode()" />
             </div>
           </div>
+
+          <label class="row-check">
+            <input type="checkbox" id="cfg-worker-frag" />
+            TLS-фрагментация для workers.dev (включать только если шаг 1 проверки не проходит)
+          </label>
 
           <div class="actions" style="margin-bottom:10px;">
             <button class="sec-btn" onclick="testWorker()">Проверить Worker</button>
@@ -554,6 +560,7 @@
       document.getElementById('cfg-worker-mode').value = cfg.worker_mode || 'custom';
       document.getElementById('cfg-custom-worker').value = cfg.custom_worker_url || '';
       document.getElementById('cfg-worker-ip').value = cfg.worker_ip || '';
+      document.getElementById('cfg-worker-frag').checked = !!cfg.worker_frag;
       document.getElementById('cfg-worker-uuid').value = cfg.worker_uuid || '';
       document.getElementById('cfg-worker-path').value = cfg.worker_path || '';
       document.getElementById('cfg-vless').value = cfg.vless_link || '';
@@ -569,6 +576,7 @@
         worker_mode: document.getElementById('cfg-worker-mode').value,
         custom_worker_url: document.getElementById('cfg-custom-worker').value.trim(),
         worker_ip: document.getElementById('cfg-worker-ip').value.trim(),
+        worker_frag: document.getElementById('cfg-worker-frag').checked,
         worker_uuid: document.getElementById('cfg-worker-uuid').value.trim(),
         worker_path: document.getElementById('cfg-worker-path').value.trim(),
         vless_link: document.getElementById('cfg-vless').value.trim(),
