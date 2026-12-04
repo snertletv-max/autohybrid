@@ -250,6 +250,8 @@ func (a *App) StartEngine() {
 		a.tunErr = ""
 	}
 
+	needSysProxy := cfg.AutoSystemProxy && (tun.HasWorker() || tun.VlessProxyAddr() != "" || cfg.Tier2Proxy != "" || !winwsActive)
+
 	engCfg := engine.Config{
 		ListenAddr:  cfg.ListenAddr,
 		AutoPort:    cfg.AutoPort,
