@@ -8,8 +8,44 @@ import (
 	"github.com/snertletv-max/autohybrid/core/sni"
 )
 
-// WriteFragmentedTLS дробит TLS ClientHello на несколько TLS-фреймов:
-// в самом начале заголовка и прямо внутри доменного имени SNI.
+// WriteSimpleSplitTLS делит TLS ClientHello на 2 части на 2-м байте (открывает RuTracker и большинство DPI-сайтов).
+func WriteSimpleSplitTLS(conn net.Conn, clientHello []byte) error {
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		_ = tcpConn.SetNoDelay(true)
+	}
+	if len(clientHello) < 10 || clientHello[0] != 0x16 {
+		_, err := conn.Write(clientHello)
+		return err
+	}
+	recordLen := int(binary.BigEndian.Uint16(clientHello[3:5]))
+	if len(clientHello) < 5+recordLen || recordLen < 4 {
+		_, err := conn.Write(clientHello)
+		return err
+	}
+
+	ver1, ver2 := clientHello[1], clientHello[2]
+	payload := clientHello[5 : 5+recordLen]
+	rest := clientHello[5+recordLen:]
+
+	part1 := buildTLSRecord(ver1, ver2, payload[:2])
+	part2 := buildTLSRecord(ver1, ver2, payload[2:])
+
+	if _, err := conn.Write(part1); err != nil {
+		return err
+	}
+	time.Sleep(15 * time.Millisecond)
+
+	if _, err := conn.Write(part2); err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		_, err := conn.Write(rest)
+		return err
+	}
+	return nil
+}
+
+// WriteFragmentedTLS дробит TLS ClientHello прямо внутри доменного имени SNI (для узлов с жёсткой проверкой SNI).
 func WriteFragmentedTLS(conn net.Conn, clientHello []byte) error {
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.SetNoDelay(true)
@@ -30,7 +66,6 @@ func WriteFragmentedTLS(conn net.Conn, clientHello []byte) error {
 	payload := clientHello[5 : 5+recordLen]
 	rest := clientHello[5+recordLen:]
 
-	// Базовый разрез на 2-м байте + разрезы прямо внутри домена SNI
 	cuts := []int{2}
 	_, sniStart, sniEnd := sni.ExtractWithOffset(clientHello)
 	if sniStart >= 5 && sniEnd > sniStart && sniEnd-5 <= len(payload) {
