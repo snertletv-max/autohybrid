@@ -85,7 +85,7 @@ func StartWithLog(workerURL, vlessLink, logPath string) (*Manager, error) {
 		reserved = nil
 	}
 
-	// 1. Tier 2a — Cloudflare Worker (VLESS over WebSocket + TLS с обходом DPI)
+	// 1. Tier 2a — Cloudflare Worker (VLESS over WebSocket + TLS)
 	if workerURL != "" {
 		out, useFrag, err := buildWorkerOutbound(workerURL, "out-worker")
 		if err != nil {
@@ -151,7 +151,7 @@ func StartWithLog(workerURL, vlessLink, logPath string) (*Manager, error) {
 		return mgr, nil
 	}
 
-	// Фрагментатор TLS ClientHello для обхода блокировки workers.dev на ТСПУ
+	// Фрагментатор подключается только при явном включении опции worker_frag
 	if needFrag {
 		outbounds = append(outbounds, map[string]any{
 			"tag":      "frag",
@@ -159,8 +159,8 @@ func StartWithLog(workerURL, vlessLink, logPath string) (*Manager, error) {
 			"settings": map[string]any{
 				"fragment": map[string]any{
 					"packets":  "tlshello",
-					"length":   "10-20",
-					"interval": "5-10",
+					"length":   "100-200",
+					"interval": "10-20",
 				},
 			},
 			"streamSettings": map[string]any{
@@ -174,7 +174,7 @@ func StartWithLog(workerURL, vlessLink, logPath string) (*Manager, error) {
 	logCfg := map[string]any{"loglevel": "none"}
 	if logPath != "" {
 		logCfg = map[string]any{
-			"loglevel": "warning",
+			"loglevel": "info",
 			"error":    logPath,
 		}
 	}
@@ -259,6 +259,8 @@ func buildWorkerOutbound(rawURL, tag string) (map[string]any, bool, error) {
 		connectAddr = host
 	}
 
+	useFrag := u.Query().Get("frag") == "1"
+
 	uuid := u.Query().Get("uuid")
 	if uuid == "" {
 		uuid = DefaultWorkerUUID
@@ -266,6 +268,27 @@ func buildWorkerOutbound(rawURL, tag string) (map[string]any, bool, error) {
 	wsPath := u.Path
 	if wsPath == "" {
 		wsPath = "/"
+	}
+
+	stream := map[string]any{
+		"network":  "ws",
+		"security": "tls",
+		"tlsSettings": map[string]any{
+			"serverName": host,
+			"alpn":       []string{"http/1.1"},
+		},
+		"wsSettings": map[string]any{
+			"path": wsPath,
+			"headers": map[string]any{
+				"Host": host,
+			},
+		},
+	}
+
+	if useFrag {
+		stream["sockopt"] = map[string]any{
+			"dialerProxy": "frag",
+		}
 	}
 
 	return map[string]any{
@@ -285,25 +308,8 @@ func buildWorkerOutbound(rawURL, tag string) (map[string]any, bool, error) {
 				},
 			},
 		},
-		"streamSettings": map[string]any{
-			"network":  "ws",
-			"security": "tls",
-			"sockopt": map[string]any{
-				"dialerProxy": "frag",
-			},
-			"tlsSettings": map[string]any{
-				"serverName":  host,
-				"fingerprint": "chrome",
-				"alpn":        []string{"http/1.1"},
-			},
-			"wsSettings": map[string]any{
-				"path": wsPath,
-				"headers": map[string]any{
-					"Host": host,
-				},
-			},
-		},
-	}, true, nil
+		"streamSettings": stream,
+	}, useFrag, nil
 }
 
 func parseVlessOutbound(link, tag string) (map[string]any, error) {
