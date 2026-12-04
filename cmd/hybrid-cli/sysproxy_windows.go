@@ -12,7 +12,7 @@ const (
 	internetSettingsKey           = `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 	internetOptionSettingsChanged = 39
 	internetOptionRefresh         = 37
-	proxyBypassList               = "localhost;127.*;10.*;172.16.*;192.168.*;*.local;*.ru;*.рф;<local>"
+	proxyBypassList               = "localhost;127.*;10.*;172.16.*;192.168.*;*.local;*.ru;*.рф;*.cloudflare.com;*.workers.dev;<local>"
 )
 
 func enableSystemProxy(addr string) {
@@ -20,7 +20,7 @@ func enableSystemProxy(addr string) {
 	runReg("add", internetSettingsKey, "/v", "ProxyOverride", "/t", "REG_SZ", "/d", proxyBypassList, "/f")
 	runReg("add", internetSettingsKey, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "1", "/f")
 	refreshWinINet()
-	log.Printf("[Windows] Системный прокси включён (%s), .ru/.рф идут напрямую", addr)
+	log.Printf("[Windows] Системный прокси включён (%s), .ru/.рф/Cloudflare идут напрямую", addr)
 }
 
 func disableSystemProxy() {
