@@ -14,7 +14,6 @@ import (
 	_ "github.com/xtls/xray-core/main/distro/all"
 )
 
-// DefaultWorkerUUID совпадает с USER_ID внутри скрипта Kirill Cloudflare Worker.
 const DefaultWorkerUUID = "d342d11e-d424-4583-b36e-524ab1f0afa4"
 
 type Manager struct {
@@ -60,7 +59,6 @@ func (m *Manager) Close() {
 	}
 }
 
-// Start поднимает единый экземпляр xray-core с независимыми входами для Worker и VLESS.
 func Start(workerURL, vlessLink string) (*Manager, error) {
 	mgr := &Manager{}
 	workerURL = strings.TrimSpace(workerURL)
@@ -171,7 +169,6 @@ func Start(workerURL, vlessLink string) (*Manager, error) {
 		return mgr, fmt.Errorf("ошибка конфигурации xray: %w", err)
 	}
 
-	// Освобождаем зарезервированные порты непосредственно перед запуском Xray
 	releaseReserved()
 
 	inst, err := xcore.New(cfg)
@@ -254,6 +251,7 @@ func buildWorkerOutbound(rawURL, tag string) (map[string]any, error) {
 			"tlsSettings": map[string]any{
 				"serverName":  host,
 				"fingerprint": "chrome",
+				"alpn":        []string{"http/1.1"},
 			},
 			"wsSettings": map[string]any{
 				"path": wsPath,
@@ -350,6 +348,19 @@ func parseVlessOutbound(link, tag string) (map[string]any, error) {
 		tlsCfg := map[string]any{
 			"serverName":  sni,
 			"fingerprint": fp,
+		}
+		if alpnParam := q.Get("alpn"); alpnParam != "" {
+			var alpns []string
+			for _, part := range strings.Split(alpnParam, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					alpns = append(alpns, p)
+				}
+			}
+			if len(alpns) > 0 {
+				tlsCfg["alpn"] = alpns
+			}
+		} else if network == "ws" {
+			tlsCfg["alpn"] = []string{"http/1.1"}
 		}
 		if q.Get("allowInsecure") == "1" || strings.EqualFold(q.Get("allowInsecure"), "true") {
 			tlsCfg["allowInsecure"] = true
