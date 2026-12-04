@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +22,7 @@ import (
 
 var errDialFailed = errors.New("tcp dial failed")
 
-// Домены с замедлением (throttling) после рукопожатия — сразу идут в Tier 1.
+// Домены с замедлением (throttling) — сразу пробуют Tier 1, минуя ложный Tier 0.
 var forceDPISuffixes = []string{
 	"youtube.com",
 	"googlevideo.com",
@@ -31,10 +34,37 @@ var forceDPISuffixes = []string{
 	"discordapp.com",
 }
 
+// Сервисы с зарубежным геоблоком или жёсткой блокировкой потоков —
+// при наличии Tier 2 сразу направляются через него.
+var forceTier2Suffixes = []string{
+	"googlevideo.com",
+	"gemini.google.com",
+	"generativelanguage.googleapis.com",
+	"aistudio.google.com",
+	"proactivebackend-pa.googleapis.com",
+	"alkalimakersuite-pa.clients6.google.com",
+	"whatsapp.com",
+	"whatsapp.net",
+	"wa.me",
+	"telegram.org",
+	"t.me",
+	"tdesktop.com",
+}
+
+// Подсети дата-центров Telegram при подключении напрямую по IP.
+var forceTier2IPPrefixes = []string{
+	"149.154.",
+	"91.108.",
+	"91.105.192.",
+	"185.76.151.",
+}
+
 type Config struct {
 	ListenAddr string
+	AutoPort   bool
 	Tier2Proxy string
 	CachePath  string
+	OnReady    func(addr string)
 }
 
 type Engine struct {
@@ -50,13 +80,46 @@ func New(cfg Config) *Engine {
 	}
 }
 
+func (e *Engine) listen() (net.Listener, error) {
+	if !e.cfg.AutoPort {
+		return net.Listen("tcp", e.cfg.ListenAddr)
+	}
+
+	host, portStr, err := net.SplitHostPort(e.cfg.ListenAddr)
+	if err != nil {
+		return net.Listen("tcp", e.cfg.ListenAddr)
+	}
+	basePort, err := strconv.Atoi(portStr)
+	if err != nil {
+		return net.Listen("tcp", e.cfg.ListenAddr)
+	}
+
+	var lastErr error
+	for offset := 0; offset < 50; offset++ {
+		addr := net.JoinHostPort(host, strconv.Itoa(basePort+offset))
+		ln, err := net.Listen("tcp", addr)
+		if err == nil {
+			if offset > 0 {
+				log.Printf("[AutoHybrid] Порт %d занят, выбран свободный порт %d", basePort, basePort+offset)
+			}
+			return ln, nil
+		}
+		lastErr = err
+	}
+	return nil, fmt.Errorf("не найден свободный порт в диапазоне %d-%d: %w", basePort, basePort+49, lastErr)
+}
+
 func (e *Engine) Start() error {
-	ln, err := net.Listen("tcp", e.cfg.ListenAddr)
+	ln, err := e.listen()
 	if err != nil {
 		return err
 	}
 	e.listener = ln
-	log.Printf("[AutoHybrid] Прокси запущен на %s", e.cfg.ListenAddr)
+	actualAddr := ln.Addr().String()
+	log.Printf("[AutoHybrid] Прокси запущен на %s", actualAddr)
+	if e.cfg.OnReady != nil {
+		e.cfg.OnReady(actualAddr)
+	}
 
 	for {
 		conn, err := ln.Accept()
@@ -102,19 +165,21 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 	}
 	_ = clientConn.SetReadDeadline(time.Time{})
 
-	hostOnly := strings.Split(req.Host, ":")[0]
+	hostOnly, _, err := net.SplitHostPort(req.Host)
+	if err != nil {
+		hostOnly = req.Host
+	}
 	domain := sni.Extract(clientHello)
 	if domain == "" {
 		domain = hostOnly
 	}
 
-	// Защита кэша: если подключение идёт по голому IP с чужим SNI, разделяем ключ
 	cacheKey := domain
 	if net.ParseIP(hostOnly) != nil && domain != hostOnly {
 		cacheKey = hostOnly + "|" + domain
 	}
 
-	targetConn, serverHello, usedTier, err := e.connectWithEscalation(req.Host, domain, cacheKey, clientHello)
+	targetConn, serverHello, usedTier, err := e.connectWithEscalation(req.Host, hostOnly, domain, cacheKey, clientHello)
 	if err != nil {
 		log.Printf("[FAIL] %s -> %v", domain, err)
 		return
@@ -173,7 +238,29 @@ func needsForcedDPI(domain string) bool {
 	return false
 }
 
-func (e *Engine) connectWithEscalation(host, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
+func needsTier2(hostOnly, domain string) bool {
+	d := strings.ToLower(domain)
+	for _, s := range forceTier2Suffixes {
+		if d == s || strings.HasSuffix(d, "."+s) {
+			return true
+		}
+	}
+	for _, p := range forceTier2IPPrefixes {
+		if strings.HasPrefix(hostOnly, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
+	// 0. Домены с геоблоком, Telegram, WhatsApp и видео YouTube — сразу в Tier 2 (если настроен)
+	if needsTier2(hostOnly, domain) && e.cfg.Tier2Proxy != "" {
+		if conn, resp, err := e.tryTier(cache.TierTunnel, host, clientHello); err == nil {
+			return conn, resp, cache.TierTunnel, nil
+		}
+	}
+
 	// 1. Для доменов с замедлением сразу применяем Tier 1, минуя ложный Tier 0
 	if needsForcedDPI(domain) {
 		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
@@ -246,11 +333,26 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 		return readServerHello(conn, 3000*time.Millisecond)
 
 	case cache.TierTunnel:
-		conn, err := net.DialTimeout("tcp", e.cfg.Tier2Proxy, 3000*time.Millisecond)
+		proxyAddr := e.cfg.Tier2Proxy
+		var authHeader string
+		if strings.Contains(proxyAddr, "@") || strings.HasPrefix(proxyAddr, "http://") {
+			raw := proxyAddr
+			if !strings.HasPrefix(raw, "http://") {
+				raw = "http://" + raw
+			}
+			if u, perr := url.Parse(raw); perr == nil && u.Host != "" {
+				proxyAddr = u.Host
+				if u.User != nil {
+					creds := base64.StdEncoding.EncodeToString([]byte(u.User.String()))
+					authHeader = "Proxy-Authorization: Basic " + creds + "\r\n"
+				}
+			}
+		}
+		conn, err := net.DialTimeout("tcp", proxyAddr, 3500*time.Millisecond)
 		if err != nil {
 			return nil, nil, err
 		}
-		connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", host, host)
+		connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n", host, host, authHeader)
 		if _, err := conn.Write([]byte(connectReq)); err != nil {
 			conn.Close()
 			return nil, nil, err
