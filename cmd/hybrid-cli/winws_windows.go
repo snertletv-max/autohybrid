@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -64,14 +65,18 @@ discord-attachments-uploads-prd.storage.googleapis.com
 `
 
 type WinwsManager struct {
-	mu           sync.Mutex
-	cmd          *exec.Cmd
-	running      bool
-	activeID     string
-	activeName   string
-	lastErr      string
-	binDir       string
-	autoScanning bool
+	mu            sync.Mutex
+	cmd           *exec.Cmd
+	running       bool
+	activeStrat   Strategy
+	activeID      string
+	activeName    string
+	lastErr       string
+	binDir        string
+	autoScanning  bool
+	hasCustomList bool
+	tier2Domains  []string
+	tier2Key      string
 }
 
 func newWinwsManager() *WinwsManager {
@@ -114,25 +119,70 @@ func triggerSelfReplaceAndRestart(exePath, newPath string) error {
 	return cmd.Start()
 }
 
+func normalizeWinwsDomain(raw string) string {
+	d := strings.ToLower(strings.TrimSpace(raw))
+	d = strings.TrimPrefix(d, "https://")
+	d = strings.TrimPrefix(d, "http://")
+	if idx := strings.Index(d, "/"); idx != -1 {
+		d = d[:idx]
+	}
+	if idx := strings.Index(d, ":"); idx != -1 {
+		d = d[:idx]
+	}
+	d = strings.TrimPrefix(d, "*.")
+	d = strings.TrimPrefix(d, ".")
+	return d
+}
+
+func normalizeDomainSlice(raw []string) []string {
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		d := normalizeWinwsDomain(item)
+		if d != "" && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func isDiscordHost(d string) bool {
+	return strings.Contains(d, "discord") || d == "dis.gd" || strings.HasSuffix(d, ".dis.gd")
+}
+
+func defaultTier2DomainsList(exclude []string) []string {
+	excl := make(map[string]bool, len(exclude))
+	for _, raw := range exclude {
+		if d := normalizeWinwsDomain(raw); d != "" {
+			excl[d] = true
+		}
+	}
+	var all []string
+	for _, src := range []string{defaultYouTubeList, defaultDiscordList} {
+		for _, line := range strings.Split(src, "\n") {
+			d := normalizeWinwsDomain(line)
+			if d != "" && !excl[d] {
+				all = append(all, d)
+			}
+		}
+	}
+	return normalizeDomainSlice(all)
+}
+
 func buildExcludeFileContent(extraExcludes []string) string {
 	seen := make(map[string]bool)
 	var lines []string
 	for _, line := range strings.Split(defaultExcludeList, "\n") {
-		d := strings.ToLower(strings.TrimSpace(line))
+		d := normalizeWinwsDomain(line)
 		if d != "" && !seen[d] {
 			seen[d] = true
 			lines = append(lines, d)
 		}
 	}
 	for _, raw := range extraExcludes {
-		d := strings.ToLower(strings.TrimSpace(raw))
-		d = strings.TrimPrefix(d, "https://")
-		d = strings.TrimPrefix(d, "http://")
-		if idx := strings.Index(d, "/"); idx != -1 {
-			d = d[:idx]
-		}
-		d = strings.TrimPrefix(d, "*.")
-		d = strings.TrimPrefix(d, ".")
+		d := normalizeWinwsDomain(raw)
 		if d != "" && !seen[d] {
 			seen[d] = true
 			lines = append(lines, d)
@@ -141,7 +191,16 @@ func buildExcludeFileContent(extraExcludes []string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-func (m *WinwsManager) ensureBinariesLocked(extraExcludes []string) (string, error) {
+func writeHostListFile(path string, domains []string) {
+	if len(domains) == 0 {
+		// Пустой файл может вызвать ошибку запуска winws — подставляем фиктивный нерабочий домен
+		_ = os.WriteFile(path, []byte("kirill-noop.invalid\n"), 0644)
+		return
+	}
+	_ = os.WriteFile(path, []byte(strings.Join(domains, "\n")+"\n"), 0644)
+}
+
+func (m *WinwsManager) ensureBinariesLocked(tier2Domains []string, extraExcludes []string) (string, error) {
 	base := os.Getenv("ProgramData")
 	if base == "" {
 		if exe, err := os.Executable(); err == nil {
@@ -193,32 +252,104 @@ func (m *WinwsManager) ensureBinariesLocked(extraExcludes []string) (string, err
 
 	excludeContent := buildExcludeFileContent(extraExcludes)
 	_ = os.WriteFile(filepath.Join(binDir, "exclude.txt"), []byte(excludeContent), 0644)
-	_ = os.WriteFile(filepath.Join(binDir, "list-youtube.txt"), []byte(defaultYouTubeList), 0644)
-	_ = os.WriteFile(filepath.Join(binDir, "list-discord.txt"), []byte(defaultDiscordList), 0644)
+
+	cleaned := normalizeDomainSlice(tier2Domains)
+	var ytAndExtra []string
+	var dcOnly []string
+	for _, d := range cleaned {
+		if isDiscordHost(d) {
+			dcOnly = append(dcOnly, d)
+		} else {
+			ytAndExtra = append(ytAndExtra, d)
+		}
+	}
+
+	writeHostListFile(filepath.Join(binDir, "list-tier2.txt"), cleaned)
+	writeHostListFile(filepath.Join(binDir, "list-youtube.txt"), ytAndExtra)
+	writeHostListFile(filepath.Join(binDir, "list-discord.txt"), dcOnly)
 
 	m.binDir = binDir
 	return binDir, nil
 }
 
+// SetTier2Domains задаёт актуальный список доменов Tier 2 без немедленного перезапуска.
+func (m *WinwsManager) SetTier2Domains(domains []string) {
+	cleaned := normalizeDomainSlice(domains)
+	m.mu.Lock()
+	m.hasCustomList = true
+	m.tier2Domains = cleaned
+	m.tier2Key = strings.Join(cleaned, "\n")
+	m.mu.Unlock()
+}
+
+// ApplyTier2Domains обновляет списки Tier 2 и перезапускает winws только при реальном изменении списка.
+func (m *WinwsManager) ApplyTier2Domains(domains []string) error {
+	cleaned := normalizeDomainSlice(domains)
+	newKey := strings.Join(cleaned, "\n")
+
+	m.mu.Lock()
+	changed := !m.hasCustomList || newKey != m.tier2Key
+	m.hasCustomList = true
+	m.tier2Domains = cleaned
+	m.tier2Key = newKey
+	shouldRestart := changed && m.running && m.activeStrat.ID != ""
+	strat := m.activeStrat
+	m.mu.Unlock()
+
+	if !shouldRestart {
+		return nil
+	}
+	return m.startInternal(strat, cleaned, nil, true)
+}
+
+// StartScoped запускает winws строго на переданном списке доменов Tier 2.
+func (m *WinwsManager) StartScoped(strat Strategy, tier2Domains []string) error {
+	cleaned := normalizeDomainSlice(tier2Domains)
+	m.mu.Lock()
+	m.hasCustomList = true
+	m.tier2Domains = cleaned
+	m.tier2Key = strings.Join(cleaned, "\n")
+	m.mu.Unlock()
+	return m.startInternal(strat, cleaned, nil, true)
+}
+
+// Start сохранён для обратной совместимости: запускает winws по активному списку Tier 2.
 func (m *WinwsManager) Start(strat Strategy, extraExcludes []string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	useCustom := m.hasCustomList
+	customCopy := append([]string(nil), m.tier2Domains...)
+	m.mu.Unlock()
 
+	if useCustom {
+		return m.startInternal(strat, customCopy, extraExcludes, true)
+	}
+	return m.startInternal(strat, defaultTier2DomainsList(extraExcludes), extraExcludes, true)
+}
+
+func (m *WinwsManager) startInternal(strat Strategy, tier2Domains []string, extraExcludes []string, scoped bool) error {
+	m.mu.Lock()
 	m.stopLocked()
 
 	if !isRunningAsAdmin() {
 		m.lastErr = "Для запуска WinDivert нужны права администратора"
+		m.mu.Unlock()
 		return errors.New(m.lastErr)
 	}
 
-	binDir, err := m.ensureBinariesLocked(extraExcludes)
+	binDir, err := m.ensureBinariesLocked(tier2Domains, extraExcludes)
 	if err != nil {
 		m.lastErr = err.Error()
+		m.mu.Unlock()
 		return err
 	}
 
 	args := make([]string, 0, len(strat.Args))
 	for _, rawArg := range strat.Args {
+		// Переводим глобальные стратегии на точечный список Tier 2, чтобы не ломать Tier 0 и Tier 3
+		if scoped && rawArg == "--hostlist-exclude={BIN}/exclude.txt" {
+			args = append(args, "--hostlist=list-tier2.txt")
+			continue
+		}
 		if strings.Contains(rawArg, "{BIN}/") {
 			parts := strings.SplitN(rawArg, "{BIN}/", 2)
 			fileName := parts[1]
@@ -238,14 +369,17 @@ func (m *WinwsManager) Start(strat Strategy, extraExcludes []string) error {
 
 	if err := cmd.Start(); err != nil {
 		m.lastErr = fmt.Sprintf("Ошибка запуска winws.exe: %v", err)
+		m.mu.Unlock()
 		return err
 	}
 
 	m.cmd = cmd
 	m.running = true
+	m.activeStrat = strat
 	m.activeID = strat.ID
 	m.activeName = strat.Name
 	m.lastErr = ""
+	m.mu.Unlock()
 
 	go func(c *exec.Cmd, id string) {
 		err := c.Wait()
@@ -261,6 +395,9 @@ func (m *WinwsManager) Start(strat Strategy, extraExcludes []string) error {
 	}(cmd, strat.ID)
 
 	time.Sleep(350 * time.Millisecond)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if !m.running {
 		if m.lastErr == "" {
 			m.lastErr = "winws завершился сразу после старта (проверьте исключения антивируса для C:\\ProgramData\\Kirill\\bin)"
@@ -278,6 +415,7 @@ func (m *WinwsManager) stopLocked() {
 	}
 	m.cmd = nil
 	m.running = false
+	m.activeStrat = Strategy{}
 	m.activeID = ""
 	m.activeName = ""
 }
@@ -336,7 +474,7 @@ func buildCompositeStrategy(ytStrat, dcStrat Strategy) Strategy {
 
 	args := []string{
 		"--wf-tcp=80,443,8443", "--wf-udp=443,50000-50100",
-		// QUIC UDP 443 для YouTube
+		// QUIC UDP 443 для YouTube и дополнительных доменов Tier 2
 		"--filter-udp=443", "--hostlist={BIN}/list-youtube.txt",
 		"--dpi-desync=fake", "--dpi-desync-repeats=6",
 		"--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
@@ -347,7 +485,7 @@ func buildCompositeStrategy(ytStrat, dcStrat Strategy) Strategy {
 		// Голос Discord UDP 50000-50100
 		"--filter-udp=50000-50100", "--filter-l7=discord,stun",
 		"--dpi-desync=fake", "--dpi-desync-repeats=6", "--new",
-		// Персональное TCP-правило для YouTube
+		// Персональное TCP-правило для YouTube и кастомных доменов Tier 2
 		"--filter-tcp=80,443,8443", "--hostlist={BIN}/list-youtube.txt",
 	}
 	args = append(args, ytFlags...)
@@ -443,6 +581,8 @@ func (m *WinwsManager) AutoSelect(strategies []Strategy, extraExcludes []string)
 		return Strategy{}, "Автоподбор уже выполняется...", false
 	}
 	m.autoScanning = true
+	savedCustom := m.hasCustomList
+	savedDomains := append([]string(nil), m.tier2Domains...)
 	m.mu.Unlock()
 
 	defer func() {
@@ -453,6 +593,13 @@ func (m *WinwsManager) AutoSelect(strategies []Strategy, extraExcludes []string)
 
 	if !isRunningAsAdmin() {
 		return Strategy{}, "Для автоподбора Tier 2 (winws) перезапустите Kirill от имени администратора.", false
+	}
+
+	// На время теста гарантируем присутствие YouTube и Discord в списке Tier 2
+	probeDomains := defaultTier2DomainsList(nil)
+	finalDomains := defaultTier2DomainsList(extraExcludes)
+	if savedCustom {
+		finalDomains = savedDomains
 	}
 
 	var report []string
@@ -467,7 +614,7 @@ func (m *WinwsManager) AutoSelect(strategies []Strategy, extraExcludes []string)
 		if s.ID == "auto-composite" {
 			continue
 		}
-		if err := m.Start(s, extraExcludes); err != nil {
+		if err := m.startInternal(s, probeDomains, extraExcludes, true); err != nil {
 			report = append(report, fmt.Sprintf("[FAIL] %s — не запустилась (%v)", s.Name, err))
 			continue
 		}
@@ -500,15 +647,16 @@ func (m *WinwsManager) AutoSelect(strategies []Strategy, extraExcludes []string)
 		}
 
 		if totalScore == 5 && totalMs < 2500 {
+			_ = m.startInternal(s, finalDomains, extraExcludes, true)
 			report = append(report, fmt.Sprintf("\nВыбрана единая оптимальная стратегия Tier 2: %s (%d мс)", s.Name, totalMs))
 			return s, strings.Join(report, "\n"), true
 		}
 	}
 
-	// Если единой стратегии на 5/5 нет, но есть рабочие модули отдельно для YouTube и Discord — собираем Комбо
+	// Если единой стратегии на 5/5 нет, собираем Комбо отдельно под YouTube и Discord
 	if bestAllScore < 5 && bestYTScore > 0 && hasDC {
 		combo := buildCompositeStrategy(bestYT, bestDC)
-		if err := m.Start(combo, extraExcludes); err == nil {
+		if err := m.startInternal(combo, probeDomains, extraExcludes, true); err == nil {
 			time.Sleep(450 * time.Millisecond)
 			cYT, cYTMs, cDC, cDCMs, cLine := runTier2Probes()
 			cScore := cYT
@@ -517,19 +665,20 @@ func (m *WinwsManager) AutoSelect(strategies []Strategy, extraExcludes []string)
 			}
 			report = append(report, fmt.Sprintf("\n[КОМБО %d/5] %s -> %s", cScore, combo.Name, cLine))
 			if cScore >= bestAllScore {
-				report = append(report, fmt.Sprintf("Активирована собранная комбо-стратегия (%d мс)! YouTube и Discord идут по своим профилям, RuTracker (Tier 1) не затрагивается.", cYTMs+cDCMs))
+				_ = m.startInternal(combo, finalDomains, extraExcludes, true)
+				report = append(report, fmt.Sprintf("Активирована собранная комбо-стратегия (%d мс)! Работает строго по списку Tier 2.", cYTMs+cDCMs))
 				return combo, strings.Join(report, "\n"), true
 			}
 		}
 	}
 
 	if bestAllScore > 0 {
-		_ = m.Start(bestAll, extraExcludes)
+		_ = m.startInternal(bestAll, finalDomains, extraExcludes, true)
 		report = append(report, fmt.Sprintf("\nВыбрана лучшая стратегия Tier 2 (%d/5): %s", bestAllScore, bestAll.Name))
 		return bestAll, strings.Join(report, "\n"), true
 	}
 
 	m.Stop()
-	report = append(report, "\nНи одна из стратегий Tier 2 не пробила ТСПУ. Проверьте антивирус или подключите VLESS (Tier 4).")
+	report = append(report, "\nНи одна из стратегий Tier 2 не пробила ТСПУ. Проверьте антивирус или подключите Tier 3 (VLESS).")
 	return Strategy{}, strings.Join(report, "\n"), false
 }
