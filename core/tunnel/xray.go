@@ -145,7 +145,8 @@ func Start(workerURL, vlessLink string) (*Manager, error) {
 
 	rawCfg := map[string]any{
 		"log": map[string]any{
-			"loglevel": "none",
+			"loglevel": "warning",
+			"error":    "xray.log",
 		},
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
