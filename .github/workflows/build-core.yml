@@ -1,4 +1,4 @@
-name: Build AutoHybrid Core (Win / Android)
+name: Build Kirill (Win / Android)
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------
-  # 1. WINDOWS (x64 CLI / Ядро)
+  # 1. WINDOWS (x64 GUI-приложение Kirill.exe)
   # ---------------------------------------------------------
   build-windows:
     name: Windows (amd64)
@@ -42,15 +42,15 @@ jobs:
           VERSION="${GITHUB_REF_NAME:-dev}"
           go build \
             -trimpath \
-            -ldflags="-s -w -X main.Version=${VERSION}" \
-            -o dist/autohybrid-windows-amd64.exe \
+            -ldflags="-s -w -H=windowsgui -X main.Version=${VERSION}" \
+            -o dist/Kirill.exe \
             ./cmd/hybrid-cli
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: autohybrid-windows
-          path: dist/autohybrid-windows-amd64.exe
+          name: kirill-windows
+          path: dist/Kirill.exe
           retention-days: 14
 
   # ---------------------------------------------------------
@@ -98,16 +98,16 @@ jobs:
             -androidapi 29 \
             -trimpath \
             -ldflags="-s -w" \
-            -o dist/autohybrid-core.aar \
+            -o dist/kirill-core.aar \
             ./mobile
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
         with:
-          name: autohybrid-android
+          name: kirill-android
           path: |
-            dist/autohybrid-core.aar
-            dist/autohybrid-core-sources.jar
+            dist/kirill-core.aar
+            dist/kirill-core-sources.jar
           retention-days: 14
 
   # ---------------------------------------------------------
