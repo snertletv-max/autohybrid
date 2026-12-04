@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -354,6 +356,7 @@ func main() {
 		}
 
 		var lines []string
+		// Шаг 1: прямой HTTPS-доступ к домену воркера
 		directURL := strings.TrimSpace(cfg.CustomWorkerURL)
 		if !strings.Contains(directURL, "://") {
 			directURL = "https://" + directURL
@@ -380,42 +383,68 @@ func main() {
 			lines = append(lines, fmt.Sprintf("1) Доступ к Worker: OK (HTTP %d)", resp.StatusCode))
 		}
 
-		var testClient *http.Client
+		ok := false
 		if tun.HasDirectWorker() {
-			testClient = &http.Client{
-				Timeout: 10 * time.Second,
-				Transport: &http.Transport{
-					Proxy: nil,
-					DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-						return tun.DialWorker(addr)
-					},
-				},
+			// Шаг 2: проверка сырого канала (HTTP порт 80 без TLS)
+			start80 := time.Now()
+			if c80, err80 := tun.DialWorker("www.google.com:80"); err80 != nil {
+				lines = append(lines, fmt.Sprintf("2) Канал WebSocket -> Google:80: ОШИБКА (%v)", err80))
+			} else {
+				_ = c80.SetDeadline(time.Now().Add(6 * time.Second))
+				_, _ = c80.Write([]byte("GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nConnection: close\r\n\r\n"))
+				if resp80, rerr := http.ReadResponse(bufio.NewReader(c80), nil); rerr != nil {
+					lines = append(lines, fmt.Sprintf("2) Канал WebSocket -> Google:80: ОШИБКА чтения (%v)", rerr))
+				} else {
+					_ = resp80.Body.Close()
+					lines = append(lines, fmt.Sprintf("2) Канал WebSocket -> Google:80: OK (HTTP %d за %d мс)", resp80.StatusCode, time.Since(start80).Milliseconds()))
+				}
+				_ = c80.Close()
+			}
+
+			// Шаг 3: полный HTTPS-туннель (TLS + HTTP до Google:443)
+			start443 := time.Now()
+			if c443, err443 := tun.DialWorker("www.google.com:443"); err443 != nil {
+				lines = append(lines, fmt.Sprintf("3) Туннель HTTPS -> Google:443 (этап WebSocket): ОШИБКА (%v)", err443))
+			} else {
+				_ = c443.SetDeadline(time.Now().Add(8 * time.Second))
+				tlsConn := tls.Client(c443, &tls.Config{
+					ServerName: "www.google.com",
+					MinVersion: tls.VersionTLS12,
+				})
+				if herr := tlsConn.Handshake(); herr != nil {
+					lines = append(lines, fmt.Sprintf("3) Туннель HTTPS -> Google:443 (этап TLS): ОШИБКА (%v)", herr))
+				} else {
+					_, _ = tlsConn.Write([]byte("GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nConnection: close\r\n\r\n"))
+					if resp443, rerr := http.ReadResponse(bufio.NewReader(tlsConn), nil); rerr != nil {
+						lines = append(lines, fmt.Sprintf("3) Туннель HTTPS -> Google:443 (этап HTTP): ОШИБКА (%v)", rerr))
+					} else {
+						_ = resp443.Body.Close()
+						lines = append(lines, fmt.Sprintf("3) Туннель HTTPS -> Google:443: УСПЕХ! HTTP %d за %d мс", resp443.StatusCode, time.Since(start443).Milliseconds()))
+						ok = true
+					}
+				}
+				_ = tlsConn.Close()
 			}
 		} else {
 			proxyURL, _ := url.Parse("http://" + tun.WorkerProxyAddr())
-			testClient = &http.Client{
+			testClient := &http.Client{
 				Timeout: 10 * time.Second,
 				Transport: &http.Transport{
 					Proxy: http.ProxyURL(proxyURL),
 				},
 			}
-		}
-
-		ok := false
-		start := time.Now()
-		resp, perr := testClient.Get("https://www.google.com/generate_204")
-		if perr != nil {
-			lines = append(lines, fmt.Sprintf("2) Туннель через Worker -> Google: ОШИБКА (%v)", perr))
-			if !tun.HasDirectWorker() {
+			start := time.Now()
+			resp, perr := testClient.Get("https://www.google.com/generate_204")
+			if perr != nil {
+				lines = append(lines, fmt.Sprintf("2) Туннель через Worker -> Google: ОШИБКА (%v)", perr))
 				if tail := readXrayLogTail(8); tail != "" {
 					lines = append(lines, "--- Лог Xray ---\n"+tail)
 				}
+			} else {
+				_ = resp.Body.Close()
+				lines = append(lines, fmt.Sprintf("2) Туннель через Worker -> Google: УСПЕХ! HTTP %d за %d мс", resp.StatusCode, time.Since(start).Milliseconds()))
+				ok = true
 			}
-		} else {
-			_ = resp.Body.Close()
-			ms := time.Since(start).Milliseconds()
-			lines = append(lines, fmt.Sprintf("2) Туннель через Worker -> Google: УСПЕХ! HTTP %d за %d мс", resp.StatusCode, ms))
-			ok = true
 		}
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
