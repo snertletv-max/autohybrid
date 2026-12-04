@@ -24,6 +24,7 @@ import (
 
 var errDialFailed = errors.New("tcp dial failed")
 
+// Домены с DPI-замедлением — пробуют локальный Tier 1.
 var forceDPISuffixes = []string{
 	"youtube.com",
 	"googlevideo.com",
@@ -35,26 +36,39 @@ var forceDPISuffixes = []string{
 	"discordapp.com",
 }
 
-var forceTier2Suffixes = []string{
+// Сервисы с геоблоком или жёстким замедлением медиа — сначала Worker (Tier 2a), при сбое VLESS (Tier 2b).
+var forceWorkerFirstSuffixes = []string{
 	"googlevideo.com",
 	"gemini.google.com",
 	"generativelanguage.googleapis.com",
 	"aistudio.google.com",
 	"proactivebackend-pa.googleapis.com",
 	"alkalimakersuite-pa.clients6.google.com",
+	"play.google.com",
 	"whatsapp.com",
 	"whatsapp.net",
 	"wa.me",
 	"telegram.org",
 	"t.me",
 	"tdesktop.com",
+	"spotify.com",
+	"scdn.co",
+	"openai.com",
+	"chatgpt.com",
+	"anthropic.com",
+	"claude.ai",
+	"instagram.com",
+	"cdninstagram.com",
+	"fbcdn.net",
 }
 
-var forceTier2IPPrefixes = []string{
+// Прямые IP-подсети Telegram — приоритетно идут в VLESS (Tier 2b), т.к. Workers ограничивают сырые IP.
+var forceVlessFirstIPPrefixes = []string{
 	"149.154.",
 	"91.108.",
 	"91.105.192.",
 	"185.76.151.",
+	"194.221.250.",
 }
 
 type LogEntry struct {
@@ -66,11 +80,13 @@ type LogEntry struct {
 }
 
 type Config struct {
-	ListenAddr string
-	AutoPort   bool
-	Tier2Proxy string
-	CachePath  string
-	OnReady    func(addr string)
+	ListenAddr  string
+	AutoPort    bool
+	WorkerProxy string // Tier 2a: локальный шлюз встроенного Xray (Cloudflare Worker)
+	VlessProxy  string // Tier 2b: локальный шлюз встроенного Xray (VLESS Reality)
+	Tier2Proxy  string // Опционально: ручной HTTP-прокси
+	CachePath   string
+	OnReady     func(addr string)
 }
 
 type Engine struct {
@@ -136,10 +152,14 @@ func (e *Engine) ForceTier2(domain string) {
 	if d == "" {
 		return
 	}
+	target := cache.TierWorker
+	if e.cfg.WorkerProxy == "" {
+		target = cache.TierVless
+	}
 	e.cacheMu.RLock()
-	e.cache.Set(d, cache.TierTunnel)
+	e.cache.Set(d, target)
 	e.cacheMu.RUnlock()
-	e.addLog(d, "Tier 2", true, "Добавлен в туннель вручную")
+	e.addLog(d, tierLabel(target), true, "Добавлен в туннель вручную")
 }
 
 func (e *Engine) ClearCache() {
@@ -275,8 +295,7 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 	}
 	defer targetConn.Close()
 
-	tierLabel := fmt.Sprintf("Tier %d", usedTier)
-	e.addLog(domain, tierLabel, true, "")
+	e.addLog(domain, tierLabel(usedTier), true, "")
 
 	if len(serverHello) > 0 {
 		if _, err := clientConn.Write(serverHello); err != nil {
@@ -288,6 +307,21 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 	go func() { _, _ = io.Copy(targetConn, reader); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(clientConn, targetConn); done <- struct{}{} }()
 	<-done
+}
+
+func tierLabel(t cache.Tier) string {
+	switch t {
+	case cache.TierDirect:
+		return "Tier 0"
+	case cache.TierDPI:
+		return "Tier 1"
+	case cache.TierWorker:
+		return "Tier 2a"
+	case cache.TierVless:
+		return "Tier 2b"
+	default:
+		return "Tier ?"
+	}
 }
 
 func readClientHello(r *bufio.Reader) ([]byte, error) {
@@ -318,9 +352,9 @@ func readClientHello(r *bufio.Reader) ([]byte, error) {
 	return full, nil
 }
 
-func needsForcedDPI(domain string) bool {
+func matchesSuffix(domain string, list []string) bool {
 	d := strings.ToLower(domain)
-	for _, s := range forceDPISuffixes {
+	for _, s := range list {
 		if d == s || strings.HasSuffix(d, "."+s) {
 			return true
 		}
@@ -328,19 +362,68 @@ func needsForcedDPI(domain string) bool {
 	return false
 }
 
-func needsTier2(hostOnly, domain string) bool {
-	d := strings.ToLower(domain)
-	for _, s := range forceTier2Suffixes {
-		if d == s || strings.HasSuffix(d, "."+s) {
-			return true
-		}
-	}
-	for _, p := range forceTier2IPPrefixes {
+func needsVlessFirst(hostOnly string) bool {
+	for _, p := range forceVlessFirstIPPrefixes {
 		if strings.HasPrefix(hostOnly, p) {
 			return true
 		}
 	}
 	return false
+}
+
+func (e *Engine) hasAnyTier2() bool {
+	return e.cfg.WorkerProxy != "" || e.cfg.VlessProxy != "" || e.cfg.Tier2Proxy != ""
+}
+
+func (e *Engine) vlessOrFallbackAddr() string {
+	if e.cfg.VlessProxy != "" {
+		return e.cfg.VlessProxy
+	}
+	return e.cfg.Tier2Proxy
+}
+
+func (e *Engine) tryWorkerThenVless(host string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
+	var lastErr error
+	if e.cfg.WorkerProxy != "" {
+		conn, resp, err := e.tryTier(cache.TierWorker, host, clientHello)
+		if err == nil {
+			return conn, resp, cache.TierWorker, nil
+		}
+		lastErr = err
+	}
+	if e.vlessOrFallbackAddr() != "" {
+		conn, resp, err := e.tryTier(cache.TierVless, host, clientHello)
+		if err == nil {
+			return conn, resp, cache.TierVless, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("не настроен Worker или VLESS")
+	}
+	return nil, nil, cache.TierWorker, lastErr
+}
+
+func (e *Engine) tryVlessThenWorker(host string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
+	var lastErr error
+	if e.vlessOrFallbackAddr() != "" {
+		conn, resp, err := e.tryTier(cache.TierVless, host, clientHello)
+		if err == nil {
+			return conn, resp, cache.TierVless, nil
+		}
+		lastErr = err
+	}
+	if e.cfg.WorkerProxy != "" {
+		conn, resp, err := e.tryTier(cache.TierWorker, host, clientHello)
+		if err == nil {
+			return conn, resp, cache.TierWorker, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("требуется ссылка VLESS Reality")
+	}
+	return nil, nil, cache.TierVless, lastErr
 }
 
 func (e *Engine) cacheGet(key string) (cache.Tier, bool) {
@@ -356,31 +439,56 @@ func (e *Engine) cacheSet(key string, tier cache.Tier) {
 }
 
 func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
-	if needsTier2(hostOnly, domain) && e.cfg.Tier2Proxy != "" {
-		if conn, resp, err := e.tryTier(cache.TierTunnel, host, clientHello); err == nil {
-			return conn, resp, cache.TierTunnel, nil
+	// 0a. Прямые IP Telegram — сначала VLESS, затем Worker
+	if needsVlessFirst(hostOnly) {
+		if e.hasAnyTier2() {
+			return e.tryVlessThenWorker(host, clientHello)
 		}
+		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 2b)")
 	}
 
-	if needsForcedDPI(domain) {
+	// 0b. Геоблоки и видео YouTube — сначала бесплатный Worker, при сбое VLESS
+	if matchesSuffix(domain, forceWorkerFirstSuffixes) && e.hasAnyTier2() {
+		conn, resp, tier, err := e.tryWorkerThenVless(host, clientHello)
+		if err == nil {
+			return conn, resp, tier, nil
+		}
+		// Если оба не сработали, для YouTube пробуем локальный DPI как последний шанс
+		if matchesSuffix(domain, forceDPISuffixes) {
+			if c1, r1, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
+				return c1, r1, cache.TierDPI, nil
+			}
+		}
+		return nil, nil, tier, err
+	}
+
+	// 1. Домены с DPI-замедлением (YouTube, Discord) — сразу Tier 1, при отказе Tier 2
+	if matchesSuffix(domain, forceDPISuffixes) {
 		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
 			return conn, resp, cache.TierDPI, nil
 		}
-		if e.cfg.Tier2Proxy != "" {
-			if conn, resp, err := e.tryTier(cache.TierTunnel, host, clientHello); err == nil {
-				return conn, resp, cache.TierTunnel, nil
-			}
+		if e.hasAnyTier2() {
+			return e.tryWorkerThenVless(host, clientHello)
 		}
-		return nil, nil, cache.TierDPI, errors.New("требуется Tier 2 (Worker или VLESS)")
+		return nil, nil, cache.TierDPI, errors.New("требуется Worker или VLESS")
 	}
 
+	// 2. Проверяем кэш
 	if tier, ok := e.cacheGet(cacheKey); ok {
 		conn, resp, err := e.tryTier(tier, host, clientHello)
 		if err == nil {
 			return conn, resp, tier, nil
 		}
+		// Если в кэше был Worker и он не справился — сразу пробуем VLESS
+		if tier == cache.TierWorker && e.vlessOrFallbackAddr() != "" {
+			if c2, r2, err2 := e.tryTier(cache.TierVless, host, clientHello); err2 == nil {
+				e.cacheSet(cacheKey, cache.TierVless)
+				return c2, r2, cache.TierVless, nil
+			}
+		}
 	}
 
+	// 3. Авто-эскалация: Tier 0 -> Tier 1 -> Tier 2a (Worker) -> Tier 2b (VLESS)
 	conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello)
 	if err == nil {
 		e.cacheSet(cacheKey, cache.TierDirect)
@@ -394,11 +502,13 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		}
 	}
 
-	if e.cfg.Tier2Proxy != "" {
-		if conn, resp, err2 := e.tryTier(cache.TierTunnel, host, clientHello); err2 == nil {
-			e.cacheSet(cacheKey, cache.TierTunnel)
-			return conn, resp, cache.TierTunnel, nil
+	if e.hasAnyTier2() {
+		conn, resp, tier, err2 := e.tryWorkerThenVless(host, clientHello)
+		if err2 == nil {
+			e.cacheSet(cacheKey, tier)
+			return conn, resp, tier, nil
 		}
+		return nil, nil, tier, err2
 	}
 
 	return nil, nil, cache.TierDirect, err
@@ -428,43 +538,58 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 		}
 		return readServerHello(conn, 3000*time.Millisecond)
 
-	case cache.TierTunnel:
-		proxyAddr := e.cfg.Tier2Proxy
-		var authHeader string
-		if strings.Contains(proxyAddr, "@") || strings.HasPrefix(proxyAddr, "http://") {
-			raw := proxyAddr
-			if !strings.HasPrefix(raw, "http://") {
-				raw = "http://" + raw
-			}
-			if u, perr := url.Parse(raw); perr == nil && u.Host != "" {
-				proxyAddr = u.Host
-				if u.User != nil {
-					creds := base64.StdEncoding.EncodeToString([]byte(u.User.String()))
-					authHeader = "Proxy-Authorization: Basic " + creds + "\r\n"
-				}
-			}
+	case cache.TierWorker:
+		if e.cfg.WorkerProxy == "" {
+			return nil, nil, errors.New("worker не настроен")
 		}
-		conn, err := net.DialTimeout("tcp", proxyAddr, 3500*time.Millisecond)
-		if err != nil {
-			return nil, nil, err
+		return dialViaHTTPProxy(e.cfg.WorkerProxy, host, clientHello)
+
+	case cache.TierVless:
+		addr := e.vlessOrFallbackAddr()
+		if addr == "" {
+			return nil, nil, errors.New("vless не настроен")
 		}
-		connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n", host, host, authHeader)
-		if _, err := conn.Write([]byte(connectReq)); err != nil {
-			conn.Close()
-			return nil, nil, err
-		}
-		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
-		if err != nil || resp.StatusCode != 200 {
-			conn.Close()
-			return nil, nil, errors.New("tier2 proxy connect failed")
-		}
-		if _, err := conn.Write(clientHello); err != nil {
-			conn.Close()
-			return nil, nil, err
-		}
-		return readServerHello(conn, 4000*time.Millisecond)
+		return dialViaHTTPProxy(addr, host, clientHello)
 	}
 	return nil, nil, errors.New("unknown tier")
+}
+
+func dialViaHTTPProxy(proxyRaw, host string, clientHello []byte) (net.Conn, []byte, error) {
+	proxyAddr := proxyRaw
+	var authHeader string
+	if strings.Contains(proxyAddr, "@") || strings.HasPrefix(proxyAddr, "http://") {
+		raw := proxyAddr
+		if !strings.HasPrefix(raw, "http://") {
+			raw = "http://" + raw
+		}
+		if u, perr := url.Parse(raw); perr == nil && u.Host != "" {
+			proxyAddr = u.Host
+			if u.User != nil {
+				creds := base64.StdEncoding.EncodeToString([]byte(u.User.String()))
+				authHeader = "Proxy-Authorization: Basic " + creds + "\r\n"
+			}
+		}
+	}
+
+	conn, err := net.DialTimeout("tcp", proxyAddr, 3500*time.Millisecond)
+	if err != nil {
+		return nil, nil, err
+	}
+	connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n", host, host, authHeader)
+	if _, err := conn.Write([]byte(connectReq)); err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil || resp.StatusCode != 200 {
+		conn.Close()
+		return nil, nil, errors.New("шлюз Tier 2 отклонил соединение")
+	}
+	if _, err := conn.Write(clientHello); err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
+	return readServerHello(conn, 5000*time.Millisecond)
 }
 
 func readServerHello(conn net.Conn, timeout time.Duration) (net.Conn, []byte, error) {
