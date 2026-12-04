@@ -23,8 +23,9 @@ type Strategy struct {
 }
 
 type StrategyPack struct {
-	Version    int        `json:"version"`
-	Strategies []Strategy `json:"strategies"`
+	Version      int        `json:"version"`
+	Strategies   []Strategy `json:"strategies"`
+	Tier1Domains []string   `json:"tier1_domains"`
 }
 
 type UpdateManifest struct {
@@ -33,19 +34,33 @@ type UpdateManifest struct {
 	Changelog         string     `json:"changelog"`
 	StrategiesVersion int        `json:"strategies_version"`
 	Strategies        []Strategy `json:"strategies"`
+	Tier1Domains      []string   `json:"tier1_domains"`
 }
 
 type UpdateCheckResult struct {
-	CheckedAt        string     `json:"checked_at"`
-	Error            string     `json:"error,omitempty"`
-	AppUpdateAvail   bool       `json:"app_update_avail"`
-	RemoteAppVersion string     `json:"remote_app_version,omitempty"`
-	DownloadURL      string     `json:"download_url,omitempty"`
-	Changelog        string     `json:"changelog,omitempty"`
-	StratUpdateAvail bool       `json:"strat_update_avail"`
-	RemoteStratVer   int        `json:"remote_strat_ver,omitempty"`
-	RemoteStrategies []Strategy `json:"-"`
-	RemoteStratCount int        `json:"remote_strat_count,omitempty"`
+	CheckedAt          string     `json:"checked_at"`
+	Error              string     `json:"error,omitempty"`
+	AppUpdateAvail     bool       `json:"app_update_avail"`
+	RemoteAppVersion   string     `json:"remote_app_version,omitempty"`
+	DownloadURL        string     `json:"download_url,omitempty"`
+	Changelog          string     `json:"changelog,omitempty"`
+	StratUpdateAvail   bool       `json:"strat_update_avail"`
+	RemoteStratVer     int        `json:"remote_strat_ver,omitempty"`
+	RemoteStrategies   []Strategy `json:"-"`
+	RemoteTier1Domains []string   `json:"-"`
+	RemoteStratCount   int        `json:"remote_strat_count,omitempty"`
+}
+
+func defaultTier1Domains() []string {
+	return []string{
+		"rutracker.org",
+		"rutracker.cc",
+		"rutracker.nl",
+		"t-ru.org",
+		"nnmclub.to",
+		"rutor.info",
+		"flibusta.is",
+	}
 }
 
 func withCommonUDP(tcpArgs ...string) []string {
@@ -62,11 +77,12 @@ func withCommonUDP(tcpArgs ...string) []string {
 
 func defaultStrategyPack() StrategyPack {
 	return StrategyPack{
-		Version: 2,
+		Version:      3,
+		Tier1Domains: defaultTier1Domains(),
 		Strategies: []Strategy{
 			{
 				ID:   "hostfakesplit-ts",
-				Name: "1. HostFakeSplit + TS/MD5Sig (быстрый старт YouTube/RuTracker)",
+				Name: "1. HostFakeSplit + TS/MD5Sig (стабильный YouTube и Discord)",
 				Args: withCommonUDP(
 					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
 					"--dpi-desync=hostfakesplit", "--dpi-desync-repeats=4",
@@ -74,38 +90,29 @@ func defaultStrategyPack() StrategyPack {
 				),
 			},
 			{
-				ID:   "hostfakesplit-badseq",
-				Name: "2. HostFakeSplit + BadSeq=2 (оптимально для Cloudflare/RuTracker)",
+				ID:   "fake-multisplit-seqovl-ts",
+				Name: "2. Fake + Multisplit + SeqOvl 652 + TS (оптимально для видео 4K)",
 				Args: withCommonUDP(
 					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
-					"--dpi-desync=hostfakesplit", "--dpi-desync-repeats=4",
-					"--dpi-desync-fooling=badseq", "--dpi-desync-badseq-increment=2",
-					"--dpi-desync-hostfakesplit-mod=host=ozon.ru",
-				),
-			},
-			{
-				ID:   "multisplit-seqovl-652",
-				Name: "3. Multisplit + SeqOvl 652 (классика для YouTube 4K)",
-				Args: withCommonUDP(
-					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
-					"--dpi-desync=multisplit", "--dpi-desync-split-seqovl=652", "--dpi-desync-split-pos=2",
+					"--dpi-desync=fake,multisplit", "--dpi-desync-split-seqovl=652", "--dpi-desync-split-pos=2",
+					"--dpi-desync-fooling=ts", "--dpi-desync-repeats=6",
 					"--dpi-desync-split-seqovl-pattern={BIN}/tls_clienthello_www_google_com.bin",
+					"--dpi-desync-fake-tls={BIN}/tls_clienthello_www_google_com.bin",
 				),
 			},
 			{
-				ID:   "fake-tls-auto-badseq",
-				Name: "4. FAKE TLS AUTO + Multidisorder + BadSeq=2",
+				ID:   "fake-fakedsplit-ts",
+				Name: "3. Fake + FakedSplit + TS (быстрый старт видео)",
 				Args: withCommonUDP(
 					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
-					"--dpi-desync=fake,multidisorder", "--dpi-desync-split-pos=1,midsld",
-					"--dpi-desync-repeats=11", "--dpi-desync-fooling=badseq", "--dpi-desync-badseq-increment=2",
-					"--dpi-desync-fake-tls=0x00000000", "--dpi-desync-fake-tls=!",
+					"--dpi-desync=fake,fakedsplit", "--dpi-desync-split-pos=1,midsld",
+					"--dpi-desync-fooling=ts", "--dpi-desync-repeats=6",
 					"--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
 				),
 			},
 			{
 				ID:   "fake-tls-auto-ts",
-				Name: "5. FAKE TLS AUTO + Multidisorder + TS",
+				Name: "4. FAKE TLS AUTO + Multidisorder + TS",
 				Args: withCommonUDP(
 					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
 					"--dpi-desync=fake,multidisorder", "--dpi-desync-split-pos=1,midsld",
@@ -116,7 +123,7 @@ func defaultStrategyPack() StrategyPack {
 			},
 			{
 				ID:   "simple-fake-ts",
-				Name: "6. Simple Fake + TS (минимальная задержка)",
+				Name: "5. Simple Fake + TS (минимальная задержка)",
 				Args: withCommonUDP(
 					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
 					"--dpi-desync=fake", "--dpi-desync-repeats=6", "--dpi-desync-fooling=ts",
@@ -124,14 +131,24 @@ func defaultStrategyPack() StrategyPack {
 				),
 			},
 			{
-				ID:   "fake-multisplit-seqovl-ts",
-				Name: "7. Fake + Multisplit + SeqOvl 652 + TS",
+				ID:   "hostfakesplit-badseq",
+				Name: "6. HostFakeSplit + BadSeq=2",
 				Args: withCommonUDP(
 					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
-					"--dpi-desync=fake,multisplit", "--dpi-desync-split-seqovl=652", "--dpi-desync-split-pos=2",
-					"--dpi-desync-fooling=ts", "--dpi-desync-repeats=6",
-					"--dpi-desync-split-seqovl-pattern={BIN}/tls_clienthello_www_google_com.bin",
-					"--dpi-desync-fake-tls={BIN}/tls_clienthello_www_google_com.bin",
+					"--dpi-desync=hostfakesplit", "--dpi-desync-repeats=4",
+					"--dpi-desync-fooling=badseq", "--dpi-desync-badseq-increment=2",
+					"--dpi-desync-hostfakesplit-mod=host=ozon.ru",
+				),
+			},
+			{
+				ID:   "fake-tls-auto-badseq",
+				Name: "7. FAKE TLS AUTO + Multidisorder + BadSeq=2",
+				Args: withCommonUDP(
+					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+					"--dpi-desync=fake,multidisorder", "--dpi-desync-split-pos=1,midsld",
+					"--dpi-desync-repeats=11", "--dpi-desync-fooling=badseq", "--dpi-desync-badseq-increment=2",
+					"--dpi-desync-fake-tls=0x00000000", "--dpi-desync-fake-tls=!",
+					"--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
 				),
 			},
 			{
@@ -145,13 +162,12 @@ func defaultStrategyPack() StrategyPack {
 				),
 			},
 			{
-				ID:   "fake-fakedsplit-ts",
-				Name: "9. Fake + FakedSplit + TS",
+				ID:   "multisplit-seqovl-652",
+				Name: "9. Multisplit + SeqOvl 652 (без фейков)",
 				Args: withCommonUDP(
 					"--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
-					"--dpi-desync=fake,fakedsplit", "--dpi-desync-split-pos=1,midsld",
-					"--dpi-desync-fooling=ts", "--dpi-desync-repeats=6",
-					"--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
+					"--dpi-desync=multisplit", "--dpi-desync-split-seqovl=652", "--dpi-desync-split-pos=2",
+					"--dpi-desync-split-seqovl-pattern={BIN}/tls_clienthello_www_google_com.bin",
 				),
 			},
 			{
@@ -174,6 +190,9 @@ func loadStrategyPack(path string) StrategyPack {
 		var saved StrategyPack
 		if json.Unmarshal(data, &saved) == nil && len(saved.Strategies) > 0 {
 			if saved.Version >= pack.Version {
+				if len(saved.Tier1Domains) == 0 {
+					saved.Tier1Domains = defaultTier1Domains()
+				}
 				return saved
 			}
 		}
@@ -291,6 +310,7 @@ func checkUpdatesFromServer(manifestURL, currentAppVer string, currentStratVer i
 		res.StratUpdateAvail = true
 		res.RemoteStratVer = m.StrategiesVersion
 		res.RemoteStrategies = m.Strategies
+		res.RemoteTier1Domains = m.Tier1Domains
 		res.RemoteStratCount = len(m.Strategies)
 	}
 
