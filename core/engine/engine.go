@@ -30,7 +30,17 @@ var forceDirectSuffixes = []string{
 	"cloudflareinsights.com",
 }
 
-// Сайты с DPI-блоком (YouTube, RuTracker, Discord) — при активном winws идут напрямую через WinDivert.
+var defaultTier1Suffixes = []string{
+	"rutracker.org",
+	"rutracker.cc",
+	"rutracker.nl",
+	"t-ru.org",
+	"nnmclub.to",
+	"rutor.info",
+	"flibusta.is",
+}
+
+// Сайты Tier 2 (YouTube, Discord) — при активном winws обрабатываются драйвером напрямую.
 var winwsHandledSuffixes = []string{
 	"youtube.com",
 	"youtu.be",
@@ -40,16 +50,12 @@ var winwsHandledSuffixes = []string{
 	"youtube-nocookie.com",
 	"youtubei.googleapis.com",
 	"jnn-pa.googleapis.com",
-	"rutracker.org",
-	"rutracker.cc",
-	"rutracker.nl",
-	"t-ru.org",
 	"discord.com",
 	"discord.gg",
 	"discordapp.com",
 }
 
-// Сервисы с зарубежным геоблоком или IP-блоком — требуют Tier 2 (VLESS / Worker).
+// Сервисы с зарубежным геоблоком или IP-блоком — требуют Tier 4 (VLESS) или Tier 3 (Worker).
 var forceGeoBlockedSuffixes = []string{
 	"gemini.google.com",
 	"generativelanguage.googleapis.com",
@@ -94,15 +100,16 @@ type LogEntry struct {
 }
 
 type Config struct {
-	ListenAddr  string
-	AutoPort    bool
-	WinwsActive bool
-	WorkerDial  func(host string) (net.Conn, error)
-	WorkerProxy string
-	VlessProxy  string
-	Tier2Proxy  string
-	CachePath   string
-	OnReady     func(addr string)
+	ListenAddr   string
+	AutoPort     bool
+	WinwsActive  bool
+	Tier1Domains []string
+	WorkerDial   func(host string) (net.Conn, error)
+	WorkerProxy  string
+	VlessProxy   string
+	Tier2Proxy   string
+	CachePath    string
+	OnReady      func(addr string)
 }
 
 type Engine struct {
@@ -170,7 +177,11 @@ func (e *Engine) ForceTier2(domain string) {
 	}
 	target := cache.TierVless
 	if e.vlessOrFallbackAddr() == "" {
-		target = cache.TierWorker
+		if e.hasWorker() {
+			target = cache.TierWorker
+		} else {
+			target = cache.TierDPI
+		}
 	}
 	e.cacheMu.RLock()
 	e.cache.Set(d, target)
@@ -227,8 +238,8 @@ func (e *Engine) Start() error {
 	e.running = true
 	e.mu.Unlock()
 
-	log.Printf("[Kirill] Прокси запущен на %s", actualAddr)
-	e.addLog("system", "INFO", true, "Запущен на "+actualAddr)
+	log.Printf("[Kirill] Локальный шлюз Tier 1/3/4 запущен на %s", actualAddr)
+	e.addLog("system", "INFO", true, "Шлюз Tier 1/3/4 запущен на "+actualAddr)
 	if e.cfg.OnReady != nil {
 		e.cfg.OnReady(actualAddr)
 	}
@@ -313,7 +324,7 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 
 	label := tierLabel(usedTier)
 	if e.cfg.WinwsActive && usedTier == cache.TierDirect && matchesSuffix(domain, winwsHandledSuffixes) {
-		label = "Tier 1"
+		label = "Tier 2"
 	}
 	e.addLog(domain, label, true, "")
 
@@ -336,9 +347,9 @@ func tierLabel(t cache.Tier) string {
 	case cache.TierDPI:
 		return "Tier 1"
 	case cache.TierWorker:
-		return "Tier 2a"
+		return "Tier 3"
 	case cache.TierVless:
-		return "Tier 2b"
+		return "Tier 4"
 	default:
 		return "Tier ?"
 	}
@@ -375,11 +386,22 @@ func readClientHello(r *bufio.Reader) ([]byte, error) {
 func matchesSuffix(domain string, list []string) bool {
 	d := strings.ToLower(domain)
 	for _, s := range list {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s == "" {
+			continue
+		}
 		if d == s || strings.HasSuffix(d, "."+s) {
 			return true
 		}
 	}
 	return false
+}
+
+func (e *Engine) isTier1Domain(domain string) bool {
+	if len(e.cfg.Tier1Domains) > 0 {
+		return matchesSuffix(domain, e.cfg.Tier1Domains)
+	}
+	return matchesSuffix(domain, defaultTier1Suffixes)
 }
 
 func needsVlessFirst(hostOnly string) bool {
@@ -395,7 +417,7 @@ func (e *Engine) hasWorker() bool {
 	return e.cfg.WorkerDial != nil || e.cfg.WorkerProxy != ""
 }
 
-func (e *Engine) hasAnyTier2() bool {
+func (e *Engine) hasAnyExternalTunnel() bool {
 	return e.hasWorker() || e.cfg.VlessProxy != "" || e.cfg.Tier2Proxy != ""
 }
 
@@ -423,7 +445,7 @@ func (e *Engine) tryVlessThenWorker(host string, clientHello []byte) (net.Conn, 
 		lastErr = err
 	}
 	if lastErr == nil {
-		lastErr = errors.New("требуется ссылка VLESS Reality")
+		lastErr = errors.New("требуется ссылка VLESS Reality (Tier 4)")
 	}
 	return nil, nil, cache.TierVless, lastErr
 }
@@ -441,7 +463,7 @@ func (e *Engine) cacheSet(key string, tier cache.Tier) {
 }
 
 func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
-	// 1. Служебные домены Cloudflare — всегда напрямую (или через VLESS)
+	// 1. Служебные домены Cloudflare — всегда напрямую (или через Tier 4 VLESS)
 	if matchesSuffix(domain, forceDirectSuffixes) {
 		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
 			return conn, resp, cache.TierDirect, nil
@@ -454,15 +476,42 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierDirect, errors.New("ошибка прямого доступа к Cloudflare")
 	}
 
-	// 2. Прямые IP Telegram — требуют VLESS (Tier 2b)
-	if needsVlessFirst(hostOnly) {
-		if e.hasAnyTier2() {
-			return e.tryVlessThenWorker(host, clientHello)
+	// 2. Tier 1 (RuTracker и домены списка Tier 1) — строго через TLS-разрез (desync.go), резерв только Tier 4 VLESS
+	if e.isTier1Domain(domain) {
+		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
+			return conn, resp, cache.TierDPI, nil
 		}
-		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 2b)")
+		if e.vlessOrFallbackAddr() != "" {
+			if conn, resp, err := e.tryTier(cache.TierVless, host, clientHello); err == nil {
+				return conn, resp, cache.TierVless, nil
+			}
+		}
+		return nil, nil, cache.TierDPI, errors.New("Tier 1 не прошёл — проверьте, что домен исключён из winws, или подключите Tier 4")
 	}
 
-	// 3. YouTube, RuTracker, Discord: если активен пакетный winws — пускаем напрямую через WinDivert (без двойного разреза)
+	// 3. Прямые IP Telegram — требуют Tier 4 (VLESS)
+	if needsVlessFirst(hostOnly) {
+		if e.hasAnyExternalTunnel() {
+			return e.tryVlessThenWorker(host, clientHello)
+		}
+		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 4)")
+	}
+
+	// 4. Зарубежные геоблоки (Gemini, Spotify, ChatGPT, WhatsApp) — Tier 4 (VLESS) -> Tier 3 (Worker) -> Direct
+	if matchesSuffix(domain, forceGeoBlockedSuffixes) {
+		if e.hasAnyExternalTunnel() {
+			conn, resp, tier, err := e.tryVlessThenWorker(host, clientHello)
+			if err == nil {
+				return conn, resp, tier, nil
+			}
+		}
+		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
+			return conn, resp, cache.TierDirect, nil
+		}
+		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 4)")
+	}
+
+	// 5. Tier 2 (YouTube, Discord) — если запрос всё же пришёл в прокси
 	if matchesSuffix(domain, winwsHandledSuffixes) {
 		if e.cfg.WinwsActive {
 			if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
@@ -478,24 +527,10 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 				return conn, resp, cache.TierVless, nil
 			}
 		}
-		return nil, nil, cache.TierDPI, errors.New("DPI-стратегия не подошла — запустите Автоподбор winws или укажите VLESS")
+		return nil, nil, cache.TierDPI, errors.New("проверьте Tier 2 (winws) или подключите Tier 4 (VLESS)")
 	}
 
-	// 4. Зарубежные геоблоки (Gemini, Spotify, ChatGPT, WhatsApp) — приоритетно VLESS, затем Worker, иначе Direct
-	if matchesSuffix(domain, forceGeoBlockedSuffixes) {
-		if e.hasAnyTier2() {
-			conn, resp, tier, err := e.tryVlessThenWorker(host, clientHello)
-			if err == nil {
-				return conn, resp, tier, nil
-			}
-		}
-		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
-			return conn, resp, cache.TierDirect, nil
-		}
-		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 2b)")
-	}
-
-	// 5. Кэш маршрутов
+	// 6. Кэш маршрутов
 	if tier, ok := e.cacheGet(cacheKey); ok {
 		conn, resp, err := e.tryTier(tier, host, clientHello)
 		if err == nil {
@@ -503,21 +538,21 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		}
 	}
 
-	// 6. Автоэскалация: Direct (обрабатывается winws, если включён) -> программный DPI -> VLESS / Worker
+	// 7. Автоэскалация: Tier 0 -> Tier 1 (desync.go) -> Tier 4 / Tier 3
 	conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello)
 	if err == nil {
 		e.cacheSet(cacheKey, cache.TierDirect)
 		return conn, resp, cache.TierDirect, nil
 	}
 
-	if !e.cfg.WinwsActive && !errors.Is(err, errDialFailed) {
+	if !errors.Is(err, errDialFailed) {
 		if conn, resp, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
 			e.cacheSet(cacheKey, cache.TierDPI)
 			return conn, resp, cache.TierDPI, nil
 		}
 	}
 
-	if e.hasAnyTier2() {
+	if e.hasAnyExternalTunnel() {
 		conn, resp, tier, err2 := e.tryVlessThenWorker(host, clientHello)
 		if err2 == nil {
 			e.cacheSet(cacheKey, tier)
@@ -568,7 +603,7 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 			lastErr = rerr
 		}
 		if lastErr == nil {
-			lastErr = errors.New("all DPI strategies failed")
+			lastErr = errors.New("all Tier 1 strategies failed")
 		}
 		return nil, nil, lastErr
 
@@ -628,7 +663,7 @@ func dialViaHTTPProxy(proxyRaw, host string, clientHello []byte, expectTLS bool)
 	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
 	if err != nil || resp.StatusCode != 200 {
 		conn.Close()
-		return nil, nil, errors.New("шлюз Tier 2 отклонил соединение")
+		return nil, nil, errors.New("шлюз Tier 3/4 отклонил соединение")
 	}
 	if _, err := conn.Write(clientHello); err != nil {
 		conn.Close()
