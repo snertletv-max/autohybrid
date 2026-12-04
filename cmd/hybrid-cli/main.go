@@ -27,6 +27,7 @@ var uiHTML []byte
 var Version = "dev"
 
 const uiAddr = "127.0.0.1:18490"
+const xrayLogFile = "xray.log"
 
 // Если поднимете общий Worker для сборки по умолчанию — впишите его адрес сюда.
 const DefaultPublicWorkerURL = ""
@@ -39,6 +40,7 @@ type AppConfig struct {
 	CustomWorkerURL string `json:"custom_worker_url"`
 	WorkerUUID      string `json:"worker_uuid"`
 	WorkerPath      string `json:"worker_path"`
+	WorkerIP        string `json:"worker_ip"`
 	VlessLink       string `json:"vless_link"`
 	Tier2Proxy      string `json:"tier2_proxy"`
 	CacheFile       string `json:"cache_file"`
@@ -95,6 +97,7 @@ func defaultConfig() AppConfig {
 		CustomWorkerURL: "",
 		WorkerUUID:      generateUUID(),
 		WorkerPath:      generateSecretPath(),
+		WorkerIP:        "",
 		VlessLink:       "",
 		Tier2Proxy:      "",
 		CacheFile:       "routes.json",
@@ -104,7 +107,6 @@ func defaultConfig() AppConfig {
 func newApp(cfgPath string) *App {
 	cfg := defaultConfig()
 	if data, err := os.ReadFile(cfgPath); err == nil {
-		// Сбрасываем сгенерированные значения перед чтением, чтобы проверить наличие в файле
 		cfg.WorkerUUID = ""
 		cfg.WorkerPath = ""
 		_ = json.Unmarshal(data, &cfg)
@@ -146,7 +148,6 @@ func (a *App) activeWorkerURL(cfg AppConfig) string {
 		return raw
 	}
 
-	// Подставляем секретный путь и личный UUID, если они не заданы вручную в URL
 	if (u.Path == "" || u.Path == "/") && cfg.WorkerPath != "" {
 		p := cfg.WorkerPath
 		if !strings.HasPrefix(p, "/") {
@@ -157,8 +158,11 @@ func (a *App) activeWorkerURL(cfg AppConfig) string {
 	q := u.Query()
 	if q.Get("uuid") == "" && cfg.WorkerUUID != "" {
 		q.Set("uuid", cfg.WorkerUUID)
-		u.RawQuery = q.Encode()
 	}
+	if ip := strings.TrimSpace(cfg.WorkerIP); ip != "" && q.Get("ip") == "" {
+		q.Set("ip", ip)
+	}
+	u.RawQuery = q.Encode()
 	return u.String()
 }
 
@@ -171,7 +175,8 @@ func (a *App) StartEngine() {
 	cfg := a.cfg
 	workerURL := a.activeWorkerURL(cfg)
 
-	tun, tunErr := tunnel.Start(workerURL, cfg.VlessLink)
+	_ = os.WriteFile(xrayLogFile, nil, 0644)
+	tun, tunErr := tunnel.StartWithLog(workerURL, cfg.VlessLink, xrayLogFile)
 	a.tun = tun
 	if tunErr != nil {
 		a.tunErr = tunErr.Error()
@@ -223,6 +228,18 @@ func (a *App) StopEngine() {
 	if tun != nil {
 		tun.Close()
 	}
+}
+
+func readXrayLogTail(maxLines int) string {
+	data, err := os.ReadFile(xrayLogFile)
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 func main() {
@@ -303,6 +320,77 @@ func main() {
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 
+	mux.HandleFunc("/api/test-worker", func(w http.ResponseWriter, r *http.Request) {
+		app.mu.Lock()
+		tun := app.tun
+		cfg := app.cfg
+		workerURL := app.activeWorkerURL(cfg)
+		app.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		if workerURL == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":     false,
+				"report": "Worker не настроен. Выберите режим «Свой личный Cloudflare Worker», укажите адрес https://...workers.dev и нажмите «Сохранить и применить».",
+			})
+			return
+		}
+		if tun == nil || tun.WorkerProxyAddr() == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":     false,
+				"report": "Шлюз Worker не запущен. Нажмите «Подключить» на главной странице. Ошибка: " + tun.WorkerError(),
+			})
+			return
+		}
+
+		var lines []string
+		// Шаг 1: прямой HTTPS-запрос к воркеру (без прокси)
+		directURL := strings.TrimSpace(cfg.CustomWorkerURL)
+		if !strings.Contains(directURL, "://") {
+			directURL = "https://" + directURL
+		}
+		directClient := &http.Client{
+			Timeout: 5 * time.Second,
+			Transport: &http.Transport{
+				Proxy: nil,
+			},
+		}
+		if resp, derr := directClient.Get(directURL); derr != nil {
+			lines = append(lines, fmt.Sprintf("1) Прямой доступ к workers.dev: ОШИБКА (%v)", derr))
+		} else {
+			_ = resp.Body.Close()
+			lines = append(lines, fmt.Sprintf("1) Прямой доступ к workers.dev: OK (HTTP %d)", resp.StatusCode))
+		}
+
+		// Шаг 2: сквозной тест через встроенный Xray Worker -> Google
+		proxyURL, _ := url.Parse("http://" + tun.WorkerProxyAddr())
+		proxyClient := &http.Client{
+			Timeout: 8 * time.Second,
+			Transport: &http.Transport{
+				Proxy: http.ProxyURL(proxyURL),
+			},
+		}
+		ok := false
+		start := time.Now()
+		resp, perr := proxyClient.Get("https://www.google.com/generate_204")
+		if perr != nil {
+			lines = append(lines, fmt.Sprintf("2) Туннель через Worker -> Google: ОШИБКА (%v)", perr))
+			if tail := readXrayLogTail(6); tail != "" {
+				lines = append(lines, "--- Лог Xray ---\n"+tail)
+			}
+		} else {
+			_ = resp.Body.Close()
+			ms := time.Since(start).Milliseconds()
+			lines = append(lines, fmt.Sprintf("2) Туннель через Worker -> Google: УСПЕХ! HTTP %d за %d мс", resp.StatusCode, ms))
+			ok = true
+		}
+
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":     ok,
+			"report": strings.Join(lines, "\n"),
+		})
+	})
+
 	mux.HandleFunc("/api/worker/generate", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -330,6 +418,7 @@ func main() {
 				CustomWorkerURL string `json:"custom_worker_url"`
 				WorkerUUID      string `json:"worker_uuid"`
 				WorkerPath      string `json:"worker_path"`
+				WorkerIP        string `json:"worker_ip"`
 				VlessLink       string `json:"vless_link"`
 				Tier2Proxy      string `json:"tier2_proxy"`
 				AutoSystemProxy bool   `json:"auto_system_proxy"`
@@ -343,6 +432,7 @@ func main() {
 			wasRunning := app.eng != nil && app.eng.IsRunning()
 			app.cfg.WorkerMode = in.WorkerMode
 			app.cfg.CustomWorkerURL = in.CustomWorkerURL
+			app.cfg.WorkerIP = strings.TrimSpace(in.WorkerIP)
 			if strings.TrimSpace(in.WorkerUUID) != "" {
 				app.cfg.WorkerUUID = strings.TrimSpace(in.WorkerUUID)
 			}
