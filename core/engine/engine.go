@@ -30,25 +30,32 @@ var forceDirectSuffixes = []string{
 	"cloudflareinsights.com",
 }
 
+// Сайты за Cloudflare с DPI-блоком: работают через Tier 1 (или Tier 2b VLESS), но никогда не уходят в Cloudflare Worker.
+var forceDPIOnlySuffixes = []string{
+	"rutracker.org",
+	"rutracker.cc",
+	"rutracker.nl",
+	"t-ru.org",
+}
+
 var forceDPISuffixes = []string{
-	"youtube.com",
-	"googlevideo.com",
-	"ytimg.com",
-	"ggpht.com",
-	"youtu.be",
 	"discord.com",
 	"discord.gg",
 	"discordapp.com",
 }
 
+// Весь Google/Gemini, YouTube, мессенджеры и геоблочные сервисы — единым потоком через Tier 2a (Worker), при отказе Tier 2b (VLESS).
 var forceWorkerFirstSuffixes = []string{
+	"google.com",
+	"googleapis.com",
+	"gstatic.com",
+	"googleusercontent.com",
+	"youtube.com",
+	"youtu.be",
+	"ytimg.com",
+	"ggpht.com",
 	"googlevideo.com",
-	"gemini.google.com",
-	"generativelanguage.googleapis.com",
-	"aistudio.google.com",
-	"proactivebackend-pa.googleapis.com",
-	"alkalimakersuite-pa.clients6.google.com",
-	"play.google.com",
+	"youtube-nocookie.com",
 	"whatsapp.com",
 	"whatsapp.net",
 	"wa.me",
@@ -447,6 +454,7 @@ func (e *Engine) cacheSet(key string, tier cache.Tier) {
 }
 
 func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
+	// 1. Служебные домены Cloudflare — напрямую (или через VLESS)
 	if matchesSuffix(domain, forceDirectSuffixes) {
 		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
 			return conn, resp, cache.TierDirect, nil
@@ -459,6 +467,20 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierDirect, errors.New("ошибка прямого доступа к Cloudflare")
 	}
 
+	// 2. Сайты за Cloudflare (RuTracker и т.п.) — сразу Tier 1, при отказе только Tier 2b (VLESS), без Worker
+	if matchesSuffix(domain, forceDPIOnlySuffixes) {
+		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
+			return conn, resp, cache.TierDPI, nil
+		}
+		if e.vlessOrFallbackAddr() != "" {
+			if conn, resp, err := e.tryTier(cache.TierVless, host, clientHello); err == nil {
+				return conn, resp, cache.TierVless, nil
+			}
+		}
+		return nil, nil, cache.TierDPI, errors.New("Tier 1 не прошёл (сайт за Cloudflare требует Tier 1 или VLESS)")
+	}
+
+	// 3. Прямые IP Telegram — сначала VLESS, затем Worker
 	if needsVlessFirst(hostOnly) {
 		if e.hasAnyTier2() {
 			return e.tryVlessThenWorker(host, clientHello)
@@ -466,19 +488,25 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 2b)")
 	}
 
-	if matchesSuffix(domain, forceWorkerFirstSuffixes) && e.hasAnyTier2() {
-		conn, resp, tier, err := e.tryWorkerThenVless(host, clientHello)
-		if err == nil {
-			return conn, resp, tier, nil
-		}
-		if matchesSuffix(domain, forceDPISuffixes) {
+	// 4. Google/Gemini, YouTube, геоблоки — сразу Worker (Tier 2a), затем VLESS (Tier 2b), и только потом Tier 1
+	if matchesSuffix(domain, forceWorkerFirstSuffixes) {
+		if e.hasAnyTier2() {
+			conn, resp, tier, err := e.tryWorkerThenVless(host, clientHello)
+			if err == nil {
+				return conn, resp, tier, nil
+			}
 			if c1, r1, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
 				return c1, r1, cache.TierDPI, nil
 			}
+			return nil, nil, tier, err
 		}
-		return nil, nil, tier, err
+		if c1, r1, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
+			return c1, r1, cache.TierDPI, nil
+		}
+		return nil, nil, cache.TierWorker, errors.New("требуется Worker или VLESS")
 	}
 
+	// 5. Домены с DPI-блоком (Discord и т.п.)
 	if matchesSuffix(domain, forceDPISuffixes) {
 		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
 			return conn, resp, cache.TierDPI, nil
@@ -489,6 +517,7 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierDPI, errors.New("требуется Worker или VLESS")
 	}
 
+	// 6. Кэш маршрутов
 	if tier, ok := e.cacheGet(cacheKey); ok {
 		conn, resp, err := e.tryTier(tier, host, clientHello)
 		if err == nil {
@@ -502,6 +531,7 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		}
 	}
 
+	// 7. Автоэскалация: Tier 0 -> Tier 1 -> Tier 2a/2b
 	conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello)
 	if err == nil {
 		e.cacheSet(cacheKey, cache.TierDirect)
@@ -666,7 +696,17 @@ func (e *Engine) handlePlainHTTP(clientConn net.Conn, req *http.Request) {
 	if !strings.Contains(host, ":") {
 		host += ":80"
 	}
-	targetConn, err := net.DialTimeout("tcp", host, 3*time.Second)
+	hostOnly, _, err := net.SplitHostPort(host)
+	if err != nil {
+		hostOnly = host
+	}
+
+	var targetConn net.Conn
+	if matchesSuffix(hostOnly, forceWorkerFirstSuffixes) && e.cfg.WorkerDial != nil {
+		targetConn, err = e.cfg.WorkerDial(host)
+	} else {
+		targetConn, err = net.DialTimeout("tcp", host, 3*time.Second)
+	}
 	if err != nil {
 		return
 	}
