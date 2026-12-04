@@ -72,23 +72,24 @@ var pacTelegramIPPrefixes = []string{
 }
 
 type AppConfig struct {
-	ListenAddr         string   `json:"listen_addr"`
-	AutoPort           bool     `json:"auto_port"`
-	AutoSystemProxy    bool     `json:"auto_system_proxy"`
-	Tier1CustomDomains []string `json:"tier1_custom_domains"`
-	WinwsEnabled       bool     `json:"winws_enabled"`
-	WinwsStrategyID    string   `json:"winws_strategy_id"`
-	UpdateURL          string   `json:"update_url"`
-	AutoCheckUpdates   bool     `json:"auto_check_updates"`
-	WorkerMode         string   `json:"worker_mode"`
-	CustomWorkerURL    string   `json:"custom_worker_url"`
-	WorkerUUID         string   `json:"worker_uuid"`
-	WorkerPath         string   `json:"worker_path"`
-	WorkerIP           string   `json:"worker_ip"`
-	WorkerFrag         bool     `json:"worker_frag"`
-	VlessLink          string   `json:"vless_link"`
-	Tier2Proxy         string   `json:"tier2_proxy"`
-	CacheFile          string   `json:"cache_file"`
+	ListenAddr         string    `json:"listen_addr"`
+	AutoPort           bool      `json:"auto_port"`
+	AutoSystemProxy    bool      `json:"auto_system_proxy"`
+	Tier1CustomDomains []string  `json:"tier1_custom_domains"`
+	WinwsEnabled       bool      `json:"winws_enabled"`
+	WinwsStrategyID    string    `json:"winws_strategy_id"`
+	CompositeStrategy  *Strategy `json:"composite_strategy,omitempty"`
+	UpdateURL          string    `json:"update_url"`
+	AutoCheckUpdates   bool      `json:"auto_check_updates"`
+	WorkerMode         string    `json:"worker_mode"`
+	CustomWorkerURL    string    `json:"custom_worker_url"`
+	WorkerUUID         string    `json:"worker_uuid"`
+	WorkerPath         string    `json:"worker_path"`
+	WorkerIP           string    `json:"worker_ip"`
+	WorkerFrag         bool      `json:"worker_frag"`
+	VlessLink          string    `json:"vless_link"`
+	Tier2Proxy         string    `json:"tier2_proxy"`
+	CacheFile          string    `json:"cache_file"`
 }
 
 type App struct {
@@ -229,7 +230,19 @@ func (a *App) allTier1DomainsLocked() []string {
 	return cleanDomainList(merged)
 }
 
+func (a *App) allStrategiesLocked() []Strategy {
+	out := make([]Strategy, 0, len(a.pack.Strategies)+1)
+	if a.cfg.CompositeStrategy != nil && a.cfg.CompositeStrategy.ID == "auto-composite" && len(a.cfg.CompositeStrategy.Args) > 0 {
+		out = append(out, *a.cfg.CompositeStrategy)
+	}
+	out = append(out, a.pack.Strategies...)
+	return out
+}
+
 func (a *App) findStrategyLocked(id string) Strategy {
+	if id == "auto-composite" && a.cfg.CompositeStrategy != nil && len(a.cfg.CompositeStrategy.Args) > 0 {
+		return *a.cfg.CompositeStrategy
+	}
 	for _, s := range a.pack.Strategies {
 		if s.ID == id {
 			return s
@@ -506,6 +519,7 @@ func main() {
 		pack := app.pack
 		upd := app.lastUpdate
 		tier1All := app.allTier1DomainsLocked()
+		allStrategies := app.allStrategiesLocked()
 		app.mu.Unlock()
 
 		wRun, wID, wName, wErr, isAdmin, wScan := app.winws.Status()
@@ -588,7 +602,7 @@ func main() {
 			"winws_error":          wErr,
 			"winws_scanning":       wScan,
 			"strat_version":        pack.Version,
-			"strategies":           pack.Strategies,
+			"strategies":           allStrategies,
 			"worker_status":        workerStatus,
 			"vless_status":         vlessStatus,
 			"tier2_error":          errText,
@@ -620,6 +634,9 @@ func main() {
 			Transport: &http.Transport{
 				Proxy:             http.ProxyURL(proxyURL),
 				DisableKeepAlives: true,
+				TLSClientConfig: &tls.Config{
+					MinVersion: tls.VersionTLS12,
+				},
 			},
 		}
 
@@ -689,6 +706,10 @@ func main() {
 			app.mu.Lock()
 			app.cfg.WinwsEnabled = true
 			app.cfg.WinwsStrategyID = best.ID
+			if best.ID == "auto-composite" {
+				copyBest := best
+				app.cfg.CompositeStrategy = &copyBest
+			}
 			app.saveConfigLocked()
 			app.mu.Unlock()
 
