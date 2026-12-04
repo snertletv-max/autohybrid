@@ -15,6 +15,7 @@
       --accent: #3b82f6;
       --accent-hover: #2563eb;
       --green: #10b981;
+      --cyan: #06b6d4;
       --yellow: #f59e0b;
       --purple: #8b5cf6;
       --red: #ef4444;
@@ -60,7 +61,7 @@
       margin-left: 8px;
     }
     .quit-btn:hover { background: rgba(239,68,68,0.25); color: #fff; }
-    main { padding: 24px; max-width: 940px; width: 100%; margin: 0 auto; flex: 1; }
+    main { padding: 24px; max-width: 1020px; width: 100%; margin: 0 auto; flex: 1; }
     .view { display: none; }
     .view.active { display: block; }
 
@@ -88,16 +89,17 @@
     .power-btn.on { background: rgba(16,185,129,0.16); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4); }
     .power-btn.on:hover { background: rgba(239,68,68,0.18); color: #fca5a5; border-color: rgba(239,68,68,0.4); }
 
-    .tiers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
-    .tier-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
-    .tier-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 11.5px; color: var(--muted); gap: 4px; }
-    .tier-tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+    .tiers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
+    .tier-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 13px; }
+    .tier-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 11px; color: var(--muted); gap: 4px; }
+    .tier-tag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; white-space: nowrap; }
     .t0 { background: rgba(16,185,129,0.15); color: #6ee7b7; }
-    .t1 { background: rgba(59,130,246,0.18); color: #93c5fd; }
-    .t2a { background: rgba(245,158,11,0.18); color: #fcd34d; }
-    .t2b { background: rgba(139,92,246,0.2); color: #c4b5fd; }
-    .tier-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
-    .tier-desc { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .t1 { background: rgba(6,182,212,0.18); color: #67e8f9; }
+    .t2 { background: rgba(59,130,246,0.18); color: #93c5fd; }
+    .t3 { background: rgba(245,158,11,0.18); color: #fcd34d; }
+    .t4 { background: rgba(139,92,246,0.2); color: #c4b5fd; }
+    .tier-title { font-size: 13.5px; font-weight: 600; margin-bottom: 4px; }
+    .tier-desc { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
 
     .banner {
       background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.35);
@@ -121,7 +123,7 @@
       display: flex; justify-content: space-between; align-items: center;
       font-size: 14px; font-weight: 600;
     }
-    .log-list { max-height: 290px; overflow-y: auto; font-family: Consolas, monospace; font-size: 12.5px; }
+    .log-list { max-height: 280px; overflow-y: auto; font-family: Consolas, monospace; font-size: 12.5px; }
     .log-row {
       display: grid; grid-template-columns: 72px 76px 1fr auto; gap: 10px;
       align-items: center; padding: 8px 18px; border-bottom: 1px solid rgba(37,50,71,0.5);
@@ -150,11 +152,25 @@
       width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
       border-radius: 10px; padding: 10px 12px; font-size: 13.5px; margin-bottom: 12px; outline: none;
     }
-    input[type="text"]:focus, select:focus { border-color: var(--accent); }
+    input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--accent); }
     .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; }
     textarea.codebox {
-      font-family: Consolas, monospace; font-size: 11.5px; height: 155px;
+      font-family: Consolas, monospace; font-size: 11.5px; height: 170px;
       margin-top: 8px; margin-bottom: 8px; color: #93c5fd; resize: vertical;
+    }
+    textarea.domainbox {
+      font-family: Consolas, monospace; font-size: 12.5px; height: 86px;
+      margin-bottom: 10px; color: #67e8f9; resize: vertical;
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .chip {
+      font-family: Consolas, monospace; font-size: 11.5px;
+      background: rgba(6,182,212,0.12); color: #67e8f9;
+      border: 1px solid rgba(6,182,212,0.3); padding: 3px 8px; border-radius: 7px;
+    }
+    .tip {
+      background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.28);
+      border-radius: 10px; padding: 10px 12px; margin-top: 10px; font-size: 12.5px; color: #bfdbfe; line-height: 1.5;
     }
     .diag-box {
       display: none; margin-top: 10px; padding: 12px 14px; border-radius: 10px;
@@ -187,7 +203,7 @@
     .toast { font-size: 13px; color: var(--green); font-weight: 600; }
     .warn-text { font-size: 12.5px; color: #fcd34d; font-weight: 500; }
 
-    @media (max-width: 740px) {
+    @media (max-width: 860px) {
       .tiers { grid-template-columns: repeat(2, 1fr); }
       .grid-2 { grid-template-columns: 1fr; }
       .hero { flex-direction: column; align-items: flex-start; }
@@ -200,7 +216,7 @@
       <div class="logo">K</div>
       <div>
         <div class="brand-title">Kirill <span id="app-ver" style="font-size:12px;color:var(--muted);font-weight:500;"></span></div>
-        <div class="brand-sub">Just Works</div>
+        <div class="brand-sub">5-Tier Hybrid Core</div>
       </div>
     </div>
     <div class="nav">
@@ -218,14 +234,14 @@
             <span id="status-dot" class="dot"></span>
             <span id="status-text">Подключение...</span>
           </div>
-          <div id="status-meta" class="meta">Локальный маршрутизатор Kirill</div>
+          <div id="status-meta" class="meta">5-уровневый маршрутизатор Kirill</div>
         </div>
         <button id="power-btn" class="power-btn off" onclick="toggleEngine()">Подключить</button>
       </div>
 
       <div id="admin-banner" class="banner" style="display:none;">
         <div>
-          <strong>Нужны права администратора для WinDivert (winws).</strong> Без них пакетный обход YouTube и RuTracker не сможет перехватывать трафик.
+          <strong>Нужны права администратора для Tier 2 (winws + WinDivert).</strong> Без них пакетный обход YouTube и Discord не сможет перехватывать трафик.
         </div>
         <button onclick="elevateAdmin()">Запустить от админа</button>
       </div>
@@ -253,44 +269,67 @@
         </div>
         <div class="tier-card">
           <div class="tier-head"><span class="tier-tag t1">Tier 1</span><span id="st-t1">Загрузка...</span></div>
-          <div class="tier-title">winws + WinDivert</div>
-          <div id="st-t1-desc" class="tier-desc">Пакетный обход YouTube, RuTracker и Discord без VPN.</div>
+          <div class="tier-title">TLS-разрез</div>
+          <div class="tier-desc">RuTracker и сайты списка Tier 1 через точечный proxy.pac.</div>
         </div>
         <div class="tier-card">
-          <div class="tier-head"><span class="tier-tag t2b">Tier 2b</span><span id="st-t2b">Не задан</span></div>
-          <div class="tier-title">VLESS Reality</div>
-          <div class="tier-desc">Для Gemini, Telegram, WhatsApp, Spotify и IP-блоков.</div>
+          <div class="tier-head"><span class="tier-tag t2">Tier 2</span><span id="st-t2">Загрузка...</span></div>
+          <div class="tier-title">winws (Zapret)</div>
+          <div id="st-t2-desc" class="tier-desc">YouTube и Discord напрямую через драйвер WinDivert.</div>
         </div>
         <div class="tier-card">
-          <div class="tier-head"><span class="tier-tag t2a">Tier 2a</span><span id="st-t2a">Отключён</span></div>
+          <div class="tier-head"><span class="tier-tag t3">Tier 3</span><span id="st-t3">Отключён</span></div>
           <div class="tier-title">CF Worker</div>
-          <div class="tier-desc">Дополнительный бесплатный шлюз (опционально).</div>
+          <div class="tier-desc">Опциональный бесплатный WebSocket-шлюз.</div>
+        </div>
+        <div class="tier-card">
+          <div class="tier-head"><span class="tier-tag t4">Tier 4</span><span id="st-t4">Не задан</span></div>
+          <div class="tier-title">VLESS Reality</div>
+          <div class="tier-desc">Gemini, Telegram, WhatsApp, Spotify и IP-блоки.</div>
         </div>
       </div>
 
       <div class="panel">
         <div class="panel-head">
-          <span>Живой журнал подключений</span>
+          <span>Журнал подключений (Tier 1 / Tier 3 / Tier 4)</span>
           <span id="log-count" style="color:var(--muted); font-weight:400; font-size:12px;">0 событий</span>
         </div>
         <div id="log-list" class="log-list">
-          <div style="padding:18px; color:var(--muted);">Ожидание трафика... Откройте любой сайт в браузере.</div>
+          <div style="padding:18px; color:var(--muted);">Ожидание трафика Tier 1/3/4... Сайты Tier 0 (.ru) и Tier 2 (YouTube/Discord) идут напрямую мимо прокси для максимальной скорости.</div>
         </div>
       </div>
     </section>
 
     <section id="view-settings" class="view">
-      <!-- TIER 1: WINWS + WINDIVERT -->
+      <!-- TIER 1: TLS-РАЗРЕЗ -->
       <div class="card">
-        <h3><span class="tier-tag t1">Tier 1</span> Пакетный обход DPI — встроенный winws + WinDivert</h3>
-        <p class="sub">Работает на уровне сетевого драйвера Windows без VPN и внешних серверов. Пробивает блокировку YouTube (включая 4K и блок 16 КБ), RuTracker и Discord. База стратегий: <strong id="strat-ver-label">v1</strong>.</p>
+        <h3><span class="tier-tag t1">Tier 1</span> Лёгкий TLS-разрез (RuTracker и сайты за Cloudflare)</h3>
+        <p class="sub">Направляет выбранные сайты через встроенный Go-разрез TLS (<code>desync.go</code>) по точечному <code>proxy.pac</code> и автоматически исключает их из <code>winws</code>, чтобы пакеты не конфликтовали.</p>
+
+        <label class="field">Встроенные / серверные домены Tier 1</label>
+        <div id="tier1-builtin-chips" class="chips"></div>
+
+        <label class="field">Ваши дополнительные домены для Tier 1 (по одному в строке)</label>
+        <textarea id="cfg-tier1-custom" class="domainbox" placeholder="example.org&#10;site2.com"></textarea>
+
+        <div class="actions">
+          <button class="sec-btn" onclick="testTier1()">Проверить Tier 1 (RuTracker)</button>
+          <span id="tier1-test-status" class="warn-text"></span>
+        </div>
+        <div id="tier1-diag-box" class="diag-box"></div>
+      </div>
+
+      <!-- TIER 2: WINWS + WINDIVERT -->
+      <div class="card">
+        <h3><span class="tier-tag t2">Tier 2</span> Пакетный обход DPI — встроенный winws + WinDivert (Zapret)</h3>
+        <p class="sub">Работает на уровне драйвера Windows без прокси и VPN. Открывает YouTube (включая 4K) и Discord на полной скорости. База стратегий: <strong id="strat-ver-label">v3</strong>.</p>
 
         <label class="row-check">
           <input type="checkbox" id="cfg-winws-enabled" />
           Включить встроенный драйвер winws + WinDivert (требуются права администратора)
         </label>
 
-        <label class="field">Активная стратегия обхода</label>
+        <label class="field">Активная стратегия Tier 2</label>
         <select id="cfg-winws-strategy"></select>
 
         <div class="actions">
@@ -298,12 +337,16 @@
           <span id="autoselect-status" class="warn-text"></span>
         </div>
         <div id="autoselect-box" class="diag-box"></div>
+
+        <div class="tip">
+          <strong>Если видео на YouTube запускается с паузой 10–15 сек:</strong> отключите протокол QUIC в браузере — откройте <code>chrome://flags/#enable-quic</code>, выберите <strong>Disabled</strong> и перезапустите браузер. Тогда плеер сразу стартует по быстрому TCP через <code>winws</code>.
+        </div>
       </div>
 
       <!-- ОБНОВЛЕНИЯ С СЕРВЕРА -->
       <div class="card">
-        <h3><span class="tier-tag t0">Updates</span> Обновления программы и стратегий с вашего сервера</h3>
-        <p class="sub">Загрузите на свой сервер файл <code>manifest.json</code> (и при необходимости новый <code>Kirill.exe</code>). При каждом запуске Kirill проверяет обновления и предлагает установить свежую версию или новые стратегии в 1 клик.</p>
+        <h3><span class="tier-tag t0">Updates</span> Обновления программы, стратегий и доменов Tier 1 с вашего сервера</h3>
+        <p class="sub">Загрузите на свой хостинг файл <code>manifest.json</code> (и при необходимости новый <code>Kirill.exe</code>). Kirill сам проверяет обновления при запуске и применяет свежие стратегии и список доменов Tier 1 в 1 клик.</p>
 
         <label class="field">Адрес файла manifest.json на вашем сервере</label>
         <input type="text" id="cfg-update-url" placeholder="https://ваш-домен.ru/kirill/manifest.json" />
@@ -320,29 +363,38 @@
         <div id="update-box" class="diag-box"></div>
 
         <details class="help">
-          <summary>Инструкция: какой файл manifest.json положить на ваш сервер</summary>
+          <summary>Шаблон manifest.json для вашего сервера</summary>
           <ol>
-            <li>Создайте на вашем веб-сервере (хостинге) папку, например <code>/kirill/</code>, и положите туда файл <code>manifest.json</code> по шаблону ниже.</li>
-            <li>Чтобы выпустить новую версию программы — залейте свежий <code>Kirill.exe</code> рядом и увеличьте поле <code>"app_version"</code> (например, с <code>0.2.0</code> на <code>0.3.0</code>).</li>
-            <li>Чтобы обновить только стратегии обхода DPI без переустановки `.exe` — увеличьте число <code>"strategies_version"</code> (например, с <code>1</code> на <code>2</code>) и отредактируйте массив <code>"strategies"</code>.</li>
+            <li>Залейте файл <code>manifest.json</code> на ваш хостинг (например, <code>https://ваш-домен.ru/kirill/manifest.json</code>).</li>
+            <li>Для обновления <strong>Kirill.exe</strong> — положите новый бинарник рядом и поднимите <code>"app_version"</code>.</li>
+            <li>Для обновления <strong>стратегий Tier 2</strong> и списка <strong>доменов Tier 1</strong> без переустановки `.exe` — увеличьте <code>"strategies_version"</code>.</li>
           </ol>
           <textarea class="codebox" readonly>{
-  "app_version": "0.3.0",
+  "app_version": "0.4.0",
   "download_url": "https://ваш-домен.ru/kirill/Kirill.exe",
-  "changelog": "Улучшен обход YouTube и добавлены новые стратегии.",
-  "strategies_version": 2,
+  "changelog": "Новые стратегии Tier 2 и обновлённый список Tier 1.",
+  "strategies_version": 4,
+  "tier1_domains": [
+    "rutracker.org",
+    "rutracker.cc",
+    "rutracker.nl",
+    "t-ru.org",
+    "nnmclub.to",
+    "rutor.info",
+    "flibusta.is"
+  ],
   "strategies": [
     {
-      "id": "custom-1",
-      "name": "Новая стратегия с сервера (Fake + Multisplit)",
+      "id": "hostfakesplit-ts",
+      "name": "1. HostFakeSplit + TS/MD5Sig",
       "args": [
-        "--wf-tcp=80,443", "--wf-udp=443",
-        "--filter-udp=443", "--dpi-desync=fake", "--dpi-desync-repeats=6",
+        "--wf-tcp=80,443,8443", "--wf-udp=443,50000-50100",
+        "--filter-udp=443", "--hostlist-exclude={BIN}/exclude.txt",
+        "--dpi-desync=fake", "--dpi-desync-repeats=6",
         "--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
-        "--filter-tcp=443", "--dpi-desync=fake,multisplit",
-        "--dpi-desync-split-seqovl=652", "--dpi-desync-split-pos=2",
-        "--dpi-desync-fooling=badseq", "--dpi-desync-repeats=6",
-        "--dpi-desync-fake-tls={BIN}/tls_clienthello_www_google_com.bin"
+        "--filter-tcp=80,443,8443", "--hostlist-exclude={BIN}/exclude.txt",
+        "--dpi-desync=hostfakesplit", "--dpi-desync-repeats=4",
+        "--dpi-desync-fooling=ts,md5sig", "--dpi-desync-hostfakesplit-mod=host=ozon.ru"
       ]
     }
   ]
@@ -350,10 +402,10 @@
         </details>
       </div>
 
-      <!-- TIER 2B: VLESS REALITY -->
+      <!-- TIER 4: VLESS REALITY -->
       <div class="card">
-        <h3><span class="tier-tag t2b">Tier 2b</span> VLESS Reality (для Gemini, Telegram, WhatsApp и Spotify)</h3>
-        <p class="sub">Включается только для сервисов с зарубежным геоблоком (Gemini 1060, Spotify, ChatGPT) и блокировкой по IP (Telegram, WhatsApp). Сайты YouTube и RuTracker при активном winws трафик VLESS не расходуют.</p>
+        <h3><span class="tier-tag t4">Tier 4</span> VLESS Reality (для Gemini, Telegram, WhatsApp и Spotify)</h3>
+        <p class="sub">Подключается автоматически через <code>proxy.pac</code> только для сервисов с зарубежным геоблоком (убирает ошибку Gemini 1060) и IP-блоками (Telegram, WhatsApp). YouTube и RuTracker трафик VLESS не расходуют.</p>
 
         <label class="field">Ссылка VLESS</label>
         <input type="text" id="cfg-vless" placeholder="vless://uuid@server:443?encryption=none&security=reality&sni=...&fp=chrome&pbk=...&sid=...#Kirill" />
@@ -362,19 +414,19 @@
           <summary>Помощь: где взять ссылку vless://</summary>
           <ol>
             <li>Арендуйте минимальный европейский VPS и поднимите VLESS Reality через <a href="https://amnezia.org" target="_blank">AmneziaVPN</a> или панель <a href="https://github.com/MHSanaei/3x-ui" target="_blank">3X-UI</a>.</li>
-            <li>Вставьте полученную ссылку <code>vless://...</code> выше и нажмите «Сохранить и применить».</li>
+            <li>Вставьте ссылку <code>vless://...</code> выше и нажмите «Сохранить и применить».</li>
           </ol>
         </details>
       </div>
 
-      <!-- TIER 2A: CF WORKER -->
+      <!-- TIER 3: CF WORKER -->
       <div class="card">
-        <h3><span class="tier-tag t2a">Tier 2a</span> Cloudflare Worker (опционально)</h3>
-        <p class="sub">По умолчанию отключён, так как многие провайдеры режут IP Cloudflare на 16 КБ. Включайте только если ваш провайдер пропускает Cloudflare без ограничений.</p>
+        <h3><span class="tier-tag t3">Tier 3</span> Cloudflare Worker (опциональный резерв)</h3>
+        <p class="sub">По умолчанию отключён, так как многие провайдеры режут IP Cloudflare на 16 КБ. Включайте только при необходимости.</p>
 
         <label class="field">Режим Worker</label>
         <select id="cfg-worker-mode" onchange="toggleWorkerField()">
-          <option value="off">Отключён (рекомендуется при использовании winws)</option>
+          <option value="off">Отключён (рекомендуется)</option>
           <option value="custom">Свой личный Cloudflare Worker</option>
         </select>
 
@@ -429,7 +481,7 @@
         <h3>Системные параметры Windows</h3>
         <label class="row-check">
           <input type="checkbox" id="cfg-sysproxy" />
-          Автоматически включать системный прокси Windows (нужен для VLESS и журнала подключений; для чистого winws можно снять)
+          Автоматически подключать точечный <code>proxy.pac</code> в Windows (нужно для Tier 1, Tier 3 и Tier 4; Tier 0 и Tier 2 идут напрямую)
         </label>
         <label class="row-check">
           <input type="checkbox" id="cfg-autoport" />
@@ -452,6 +504,7 @@
 
   <script>
     let cachedStrategiesKey = '';
+    let cachedBuiltinKey = '';
     let selectedStrategyFromConfig = '';
 
     function switchTab(name, btn) {
@@ -483,6 +536,15 @@
       if (prev && list.some(s => s.id === prev)) {
         sel.value = prev;
       }
+    }
+
+    function renderBuiltinTier1(list) {
+      if (!Array.isArray(list)) return;
+      const key = list.join(',');
+      if (key === cachedBuiltinKey) return;
+      cachedBuiltinKey = key;
+      const box = document.getElementById('tier1-builtin-chips');
+      box.innerHTML = list.map(d => `<span class="chip">${d}</span>`).join('');
     }
 
     function buildWorkerScript(uuid, secretPath) {
@@ -579,12 +641,31 @@
       setTimeout(() => window.close(), 1200);
     }
 
+    async function testTier1() {
+      const st = document.getElementById('tier1-test-status');
+      const box = document.getElementById('tier1-diag-box');
+      st.textContent = 'Сохраняю список и проверяю RuTracker через Tier 1...';
+      box.style.display = 'none';
+      await saveConfig();
+      await new Promise(r => setTimeout(r, 350));
+      try {
+        const res = await fetch('/api/test-tier1');
+        const data = await res.json();
+        st.textContent = '';
+        box.textContent = data.report || 'Нет ответа';
+        box.className = 'diag-box ' + (data.ok ? 'ok' : 'fail');
+        box.style.display = 'block';
+      } catch (e) {
+        st.textContent = 'Ошибка проверки Tier 1';
+      }
+    }
+
     async function runAutoSelect() {
       const btn = document.getElementById('autoselect-btn');
       const st = document.getElementById('autoselect-status');
       const box = document.getElementById('autoselect-box');
       btn.disabled = true;
-      st.textContent = 'Проверяю стратегии на YouTube и RuTracker (до 30–40 сек)...';
+      st.textContent = 'Проверяю стратегии Tier 2 на YouTube, Media (>16 КБ) и Discord...';
       box.style.display = 'none';
       try {
         const res = await fetch('/api/winws/autoselect', { method: 'POST' });
@@ -625,8 +706,8 @@
             ? '• Новая версия программы: v' + u.remote_app_version + (u.changelog ? ' (' + u.changelog + ')' : '')
             : '• Программа актуальна (на сервере: ' + (u.remote_app_version || 'не указано') + ')');
           lines.push(u.strat_update_avail
-            ? '• Новые стратегии DPI: v' + u.remote_strat_ver + ' (' + u.remote_strat_count + ' шт.) — можно применить на Главной!'
-            : '• Стратегии DPI актуальны');
+            ? '• Новые стратегии и домены: v' + u.remote_strat_ver + ' (' + u.remote_strat_count + ' шт.) — можно применить на Главной!'
+            : '• База стратегий и доменов актуальна');
           box.textContent = lines.join('\n');
           box.className = 'diag-box ok';
         }
@@ -643,6 +724,7 @@
         const data = await res.json();
         alert('Установлена база стратегий v' + data.version + ' (' + data.count + ' шт.). Запустите «Автоподбор стратегии» в Настройках.');
         cachedStrategiesKey = '';
+        cachedBuiltinKey = '';
         refreshStatus();
       }
     }
@@ -691,6 +773,7 @@
     async function loadConfig() {
       const res = await fetch('/api/config');
       const cfg = await res.json();
+      document.getElementById('cfg-tier1-custom').value = (cfg.tier1_custom_domains || []).join('\n');
       document.getElementById('cfg-winws-enabled').checked = !!cfg.winws_enabled;
       selectedStrategyFromConfig = cfg.winws_strategy_id || '';
       document.getElementById('cfg-update-url').value = cfg.update_url || '';
@@ -710,7 +793,11 @@
     }
 
     async function saveConfig() {
+      const rawCustom = document.getElementById('cfg-tier1-custom').value || '';
+      const customList = rawCustom.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+
       const payload = {
+        tier1_custom_domains: customList,
         winws_enabled: document.getElementById('cfg-winws-enabled').checked,
         winws_strategy_id: document.getElementById('cfg-winws-strategy').value,
         update_url: document.getElementById('cfg-update-url').value.trim(),
@@ -762,7 +849,7 @@
 
     async function quitApp() {
       await fetch('/api/quit', { method: 'POST' });
-      document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:#8b9bb4;font-family:Segoe UI,sans-serif;">Kirill и winws остановлены, системный прокси выключен. Окно можно закрыть.</div>';
+      document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;color:#8b9bb4;font-family:Segoe UI,sans-serif;">Kirill и winws остановлены, proxy.pac отключён. Окно можно закрыть.</div>';
       window.close();
     }
 
@@ -771,9 +858,10 @@
         const res = await fetch('/api/status');
         const data = await res.json();
 
-        document.getElementById('app-ver').textContent = 'v' + (data.version || '0.2.0');
-        document.getElementById('strat-ver-label').textContent = 'v' + (data.strat_version || 1);
+        document.getElementById('app-ver').textContent = 'v' + (data.version || '0.3.0');
+        document.getElementById('strat-ver-label').textContent = 'v' + (data.strat_version || 3);
         populateStrategies(data.strategies);
+        renderBuiltinTier1(data.tier1_builtin);
 
         const dot = document.getElementById('status-dot');
         const txt = document.getElementById('status-text');
@@ -784,9 +872,9 @@
           dot.classList.add('on');
           txt.textContent = 'Защита активна';
           const parts = [];
-          if (data.winws_running) parts.push('WinDivert: ' + (data.winws_strategy || 'активен'));
-          if (data.listen_addr) parts.push('Прокси: ' + data.listen_addr);
-          if (data.sys_proxy) parts.push('Системный прокси вкл.');
+          if (data.pac_active) parts.push('Tier 1: proxy.pac активен');
+          if (data.winws_running) parts.push('Tier 2: ' + (data.winws_strategy || 'WinDivert'));
+          if (data.listen_addr) parts.push('Шлюз: ' + data.listen_addr);
           meta.textContent = parts.join(' • ');
           btn.className = 'power-btn on';
           btn.textContent = 'Отключить';
@@ -798,12 +886,13 @@
           btn.textContent = 'Подключить';
         }
 
-        document.getElementById('st-t1').textContent = data.winws_status || 'Отключён';
-        document.getElementById('st-t1-desc').textContent = data.winws_running
+        document.getElementById('st-t1').textContent = data.tier1_status || 'Отключён';
+        document.getElementById('st-t2').textContent = data.winws_status || 'Отключён';
+        document.getElementById('st-t2-desc').textContent = data.winws_running
           ? 'Активна: ' + data.winws_strategy
-          : 'Пакетный обход YouTube, RuTracker и Discord без VPN.';
-        document.getElementById('st-t2a').textContent = data.worker_status;
-        document.getElementById('st-t2b').textContent = data.vless_status;
+          : 'YouTube и Discord напрямую через драйвер WinDivert.';
+        document.getElementById('st-t3').textContent = data.worker_status;
+        document.getElementById('st-t4').textContent = data.vless_status;
 
         document.getElementById('admin-banner').style.display = (data.winws_enabled && !data.is_admin) ? 'flex' : 'none';
 
@@ -829,7 +918,7 @@
         const stratUpd = document.getElementById('strat-update-banner');
         if (upd && upd.strat_update_avail) {
           document.getElementById('strat-update-text').innerHTML =
-            '<strong>Доступны свежие стратегии DPI (v' + upd.remote_strat_ver + ', ' + upd.remote_strat_count + ' шт.).</strong> Обновите конфигурации без переустановки программы.';
+            '<strong>Доступны свежие стратегии и домены (v' + upd.remote_strat_ver + ', ' + upd.remote_strat_count + ' шт.).</strong> Обновите конфигурации без переустановки программы.';
           stratUpd.style.display = 'flex';
         } else {
           stratUpd.style.display = 'none';
@@ -839,15 +928,16 @@
         document.getElementById('log-count').textContent = logs.length + ' событий';
         const list = document.getElementById('log-list');
         if (logs.length === 0) {
-          list.innerHTML = '<div style="padding:18px; color:var(--muted);">Ожидание трафика... Откройте любой сайт в браузере.</div>';
+          list.innerHTML = '<div style="padding:18px; color:var(--muted);">Ожидание трафика Tier 1/3/4... Сайты Tier 0 (.ru) и Tier 2 (YouTube/Discord) идут напрямую мимо прокси.</div>';
           return;
         }
         list.innerHTML = logs.map(item => {
           let cls = 'b-info';
           if (item.tier === 'Tier 0') cls = 't0';
           else if (item.tier === 'Tier 1') cls = 't1';
-          else if (item.tier === 'Tier 2a') cls = 't2a';
-          else if (item.tier === 'Tier 2b') cls = 't2b';
+          else if (item.tier === 'Tier 2') cls = 't2';
+          else if (item.tier === 'Tier 3') cls = 't3';
+          else if (item.tier === 'Tier 4') cls = 't4';
           else if (item.tier === 'FAIL') cls = 'b-fail';
           const action = item.domain !== 'system'
             ? `<button class="mini-btn" onclick="forceTier2('${item.domain.replace(/'/g, '')}')">+ Туннель</button>`
