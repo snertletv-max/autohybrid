@@ -149,8 +149,9 @@
       border-radius: 10px; padding: 10px 12px; font-size: 13.5px; margin-bottom: 12px; outline: none;
     }
     input[type="text"]:focus, select:focus { border-color: var(--accent); }
+    .grid-2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; }
     textarea.codebox {
-      font-family: Consolas, monospace; font-size: 11.5px; height: 150px;
+      font-family: Consolas, monospace; font-size: 11.5px; height: 160px;
       margin-top: 8px; margin-bottom: 8px; color: #93c5fd; resize: vertical;
     }
     .row-check { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 13.5px; cursor: pointer; }
@@ -162,7 +163,7 @@
     details.help ol { margin: 10px 0 8px 18px; font-size: 13px; color: #cbd5e1; line-height: 1.6; }
     details.help a { color: #60a5fa; text-decoration: none; }
     details.help a:hover { text-decoration: underline; }
-    .actions { display: flex; gap: 12px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+    .actions { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
     .save-btn {
       background: var(--accent); color: #fff; border: none; padding: 12px 24px;
       border-radius: 12px; font-size: 14px; font-weight: 700; cursor: pointer;
@@ -174,9 +175,11 @@
     }
     .sec-btn:hover { border-color: var(--accent); color: #93c5fd; }
     .toast { font-size: 13px; color: var(--green); font-weight: 600; }
+    .warn-text { font-size: 12.5px; color: #fcd34d; font-weight: 500; }
 
     @media (max-width: 740px) {
       .tiers { grid-template-columns: repeat(2, 1fr); }
+      .grid-2 { grid-template-columns: 1fr; }
       .hero { flex-direction: column; align-items: flex-start; }
     }
   </style>
@@ -259,7 +262,7 @@
     <section id="view-settings" class="view">
       <div class="card">
         <h3><span class="tier-tag t2a">Tier 2a</span> Cloudflare Worker (бесплатный канал по умолчанию)</h3>
-        <p class="sub">Используется первым при зарубежных геоблоках (Gemini, YouTube, Spotify). Бесплатный лимит личного аккаунта Cloudflare — 100 000 запросов в сутки, банковская карта не нужна.</p>
+        <p class="sub">Используется первым при зарубежных геоблоках (Gemini, YouTube, Spotify). Kirill автоматически генерирует уникальный UUID и секретный путь, чтобы чужие пользователи не смогли подключиться к вашему воркеру.</p>
 
         <label class="field">Режим Worker</label>
         <select id="cfg-worker-mode" onchange="toggleWorkerField()">
@@ -270,114 +273,35 @@
         <div id="custom-worker-box">
           <label class="field">Адрес вашего Worker</label>
           <input type="text" id="cfg-custom-worker" placeholder="https://kirill-node.ваш-логин.workers.dev" />
+
+          <div class="grid-2">
+            <div>
+              <label class="field">Личный UUID (ключ доступа)</label>
+              <input type="text" id="cfg-worker-uuid" oninput="updateWorkerCode()" />
+            </div>
+            <div>
+              <label class="field">Секретный путь WebSocket</label>
+              <input type="text" id="cfg-worker-path" oninput="updateWorkerCode()" />
+            </div>
+          </div>
         </div>
 
-        <details class="help">
-          <summary>Помощь: как за 3 минуты создать свой бесплатный Worker (код внутри)</summary>
+        <details class="help" open>
+          <summary>Генератор кода и инструкция: как за 3 минуты развернуть свой Worker</summary>
           <ol>
-            <li>Зарегистрируйтесь на <a href="https://dash.cloudflare.com/sign-up" target="_blank">dash.cloudflare.com/sign-up</a> (бесплатно, без карты).</li>
+            <li>Зарегистрируйтесь на <a href="https://dash.cloudflare.com/sign-up" target="_blank">dash.cloudflare.com/sign-up</a> (бесплатно, карта не нужна, лимит — 100 000 запросов в сутки).</li>
             <li>В левом меню откройте <strong>Compute (Workers) → Workers &amp; Pages</strong> → <strong>Create</strong> → <strong>Start with Hello World!</strong></li>
-            <li>Введите любое имя (например, <code>kirill-node</code>) и нажмите <strong>Deploy</strong>, затем кнопку <strong>Edit code</strong>.</li>
-            <li>Удалите стандартный код в редакторе, вставьте скрипт ниже и нажмите <strong>Deploy</strong> в правом верхнем углу.</li>
-            <li>Скопируйте адрес вида <code>https://kirill-node.ваш-логин.workers.dev</code> и вставьте его в поле выше, затем сохраните настройки.</li>
+            <li>Придумайте имя воркера, нажмите <strong>Deploy</strong>, затем кнопку <strong>Edit code</strong> в правом верхнем углу.</li>
+            <li>Нажмите <strong>«Скопировать код Worker»</strong> ниже, замените стандартный код в редакторе Cloudflare и снова нажмите <strong>Deploy</strong>. При обычном открытии ссылки в браузере воркер для маскировки вернёт <code>Not Found</code> — это нормально.</li>
+            <li>Вставьте адрес вида <code>https://имя.логин.workers.dev</code> в поле выше и нажмите <strong>«Сохранить и применить»</strong> внизу страницы.</li>
           </ol>
-          <textarea id="worker-code" class="codebox" readonly>import { connect } from 'cloudflare:sockets';
-
-const USER_ID = 'd342d11e-d424-4583-b36e-524ab1f0afa4';
-
-export default {
-  async fetch(request) {
-    if (request.headers.get('Upgrade') !== 'websocket') {
-      return new Response('Kirill Worker: Just Works', { status: 200 });
-    }
-    const [client, server] = Object.values(new WebSocketPair());
-    server.accept();
-
-    let remoteSocket = null;
-    let writer = null;
-    let chain = Promise.resolve();
-
-    const handleFrame = async (chunk) => {
-      const data = new Uint8Array(chunk);
-      if (writer) {
-        await writer.write(data);
-        return;
-      }
-      if (data.byteLength < 24) throw new Error('short header');
-      const version = data[0];
-      const hex = [...data.slice(1, 17)].map(b => b.toString(16).padStart(2, '0')).join('');
-      const uuid = `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
-      if (uuid !== USER_ID.toLowerCase()) throw new Error('bad uuid');
-
-      const optLen = data[17];
-      const cmd = data[18 + optLen];
-      if (cmd !== 1) throw new Error('tcp only');
-
-      const pIdx = 19 + optLen;
-      const port = (data[pIdx] << 8) | data[pIdx + 1];
-      const aType = data[pIdx + 2];
-      let aStart = pIdx + 3;
-      let hostname = '';
-      let rawIdx = 0;
-
-      if (aType === 1) {
-        hostname = data.slice(aStart, aStart + 4).join('.');
-        rawIdx = aStart + 4;
-      } else if (aType === 2) {
-        const len = data[aStart];
-        hostname = new TextDecoder().decode(data.slice(aStart + 1, aStart + 1 + len));
-        rawIdx = aStart + 1 + len;
-      } else if (aType === 3) {
-        const parts = [];
-        for (let i = 0; i < 16; i += 2) {
-          parts.push(((data[aStart + i] << 8) | data[aStart + i + 1]).toString(16));
-        }
-        hostname = `[${parts.join(':')}]`;
-        rawIdx = aStart + 16;
-      } else {
-        throw new Error('bad addr type');
-      }
-
-      remoteSocket = connect({ hostname, port });
-      writer = remoteSocket.writable.getWriter();
-      if (rawIdx < data.byteLength) {
-        await writer.write(data.slice(rawIdx));
-      }
-
-      let headerSent = false;
-      remoteSocket.readable.pipeTo(new WritableStream({
-        write(buf) {
-          const out = new Uint8Array(buf);
-          if (!headerSent) {
-            headerSent = true;
-            const merged = new Uint8Array(2 + out.byteLength);
-            merged[0] = version;
-            merged[1] = 0;
-            merged.set(out, 2);
-            server.send(merged);
-          } else {
-            server.send(out);
-          }
-        },
-        close() { try { server.close(); } catch {} },
-        abort() { try { server.close(); } catch {} }
-      })).catch(() => { try { server.close(); } catch {} });
-    };
-
-    server.addEventListener('message', (e) => {
-      chain = chain.then(() => handleFrame(e.data)).catch(() => {
-        try { server.close(); } catch {}
-      });
-    });
-    server.addEventListener('close', () => {
-      try { if (remoteSocket) remoteSocket.close(); } catch {}
-    });
-
-    return new Response(null, { status: 101, webSocket: client });
-  }
-};</textarea>
-          <button class="sec-btn" onclick="copyWorkerCode()">Скопировать код Worker</button>
-          <span id="copy-toast" class="toast" style="margin-left:10px;"></span>
+          <textarea id="worker-code" class="codebox" readonly></textarea>
+          <div class="actions">
+            <button class="sec-btn" onclick="copyWorkerCode()">Скопировать код Worker</button>
+            <button class="sec-btn" onclick="regenerateWorker()">Сгенерировать новый код</button>
+            <span id="copy-toast" class="toast"></span>
+            <span id="regen-hint" class="warn-text"></span>
+          </div>
         </details>
       </div>
 
@@ -391,8 +315,8 @@ export default {
         <details class="help">
           <summary>Помощь: где взять ссылку vless:// и как поднять свой сервер</summary>
           <ol>
-            <li><strong>Свой личный сервер (максимальная стабильность):</strong> арендуйте минимальный VPS в Европе (Финляндия, Германия или Нидерланды). Настройте VLESS Reality за пару минут через <a href="https://amnezia.org" target="_blank">AmneziaVPN</a> (кнопка «Поделиться → Формат Xray/VLESS») или веб-панель <a href="https://github.com/MHSanaei/3x-ui" target="_blank">3X-UI на GitHub</a>.</li>
-            <li>Скопируйте выданную ссылку вида <code>vless://...</code>, вставьте её в поле выше и нажмите «Сохранить настройки».</li>
+            <li><strong>Свой личный сервер (максимальная стабильность):</strong> арендуйте минимальный VPS в Европе (Финляндия, Германия или Нидерланды). Настройте VLESS Reality через <a href="https://amnezia.org" target="_blank">AmneziaVPN</a> (кнопка «Поделиться → Формат Xray/VLESS») или веб-панель <a href="https://github.com/MHSanaei/3x-ui" target="_blank">3X-UI на GitHub</a>.</li>
+            <li>Скопируйте выданную ссылку вида <code>vless://...</code>, вставьте её в поле выше и нажмите «Сохранить и применить».</li>
             <li><strong>Готовый ключ:</strong> если у вас уже есть ключ VLESS от друзей или сервиса — просто вставьте его сюда. Kirill пустит через него только заблокированный трафик, сохраняя полную скорость и работу российских банков.</li>
           </ol>
         </details>
@@ -441,6 +365,128 @@ export default {
       document.getElementById('custom-worker-box').style.display = mode === 'custom' ? 'block' : 'none';
     }
 
+    function buildWorkerScript(uuid, secretPath) {
+      const safeUUID = (uuid || '').trim();
+      let safePath = (secretPath || '/').trim();
+      if (!safePath.startsWith('/')) safePath = '/' + safePath;
+
+      return [
+        "import { connect } from 'cloudflare:sockets';",
+        "",
+        "const USER_ID = '" + safeUUID + "';",
+        "const SECRET_PATH = '" + safePath + "';",
+        "",
+        "export default {",
+        "  async fetch(request) {",
+        "    const url = new URL(request.url);",
+        "    if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket' || url.pathname !== SECRET_PATH) {",
+        "      return new Response('Not Found', { status: 404 });",
+        "    }",
+        "    const [client, server] = Object.values(new WebSocketPair());",
+        "    server.accept();",
+        "",
+        "    let remoteSocket = null;",
+        "    let writer = null;",
+        "    let chain = Promise.resolve();",
+        "",
+        "    const handleFrame = async (chunk) => {",
+        "      const data = new Uint8Array(chunk);",
+        "      if (writer) {",
+        "        await writer.write(data);",
+        "        return;",
+        "      }",
+        "      if (data.byteLength < 24) throw new Error('short header');",
+        "      const version = data[0];",
+        "      const hex = [...data.slice(1, 17)].map(b => b.toString(16).padStart(2, '0')).join('');",
+        "      const id = hex.slice(0,8) + '-' + hex.slice(8,12) + '-' + hex.slice(12,16) + '-' + hex.slice(16,20) + '-' + hex.slice(20);",
+        "      if (id !== USER_ID.toLowerCase()) throw new Error('bad uuid');",
+        "",
+        "      const optLen = data[17];",
+        "      const cmd = data[18 + optLen];",
+        "      if (cmd !== 1) throw new Error('tcp only');",
+        "",
+        "      const pIdx = 19 + optLen;",
+        "      const port = (data[pIdx] << 8) | data[pIdx + 1];",
+        "      const aType = data[pIdx + 2];",
+        "      const aStart = pIdx + 3;",
+        "      let hostname = '';",
+        "      let rawIdx = 0;",
+        "",
+        "      if (aType === 1) {",
+        "        hostname = data.slice(aStart, aStart + 4).join('.');",
+        "        rawIdx = aStart + 4;",
+        "      } else if (aType === 2) {",
+        "        const len = data[aStart];",
+        "        hostname = new TextDecoder().decode(data.slice(aStart + 1, aStart + 1 + len));",
+        "        rawIdx = aStart + 1 + len;",
+        "      } else if (aType === 3) {",
+        "        const parts = [];",
+        "        for (let i = 0; i < 16; i += 2) {",
+        "          parts.push(((data[aStart + i] << 8) | data[aStart + i + 1]).toString(16));",
+        "        }",
+        "        hostname = '[' + parts.join(':') + ']';",
+        "        rawIdx = aStart + 16;",
+        "      } else {",
+        "        throw new Error('bad addr type');",
+        "      }",
+        "",
+        "      remoteSocket = connect({ hostname, port });",
+        "      writer = remoteSocket.writable.getWriter();",
+        "      if (rawIdx < data.byteLength) {",
+        "        await writer.write(data.slice(rawIdx));",
+        "      }",
+        "",
+        "      let headerSent = false;",
+        "      remoteSocket.readable.pipeTo(new WritableStream({",
+        "        write(buf) {",
+        "          const out = new Uint8Array(buf);",
+        "          if (!headerSent) {",
+        "            headerSent = true;",
+        "            const merged = new Uint8Array(2 + out.byteLength);",
+        "            merged[0] = version;",
+        "            merged[1] = 0;",
+        "            merged.set(out, 2);",
+        "            server.send(merged);",
+        "          } else {",
+        "            server.send(out);",
+        "          }",
+        "        },",
+        "        close() { try { server.close(); } catch {} },",
+        "        abort() { try { server.close(); } catch {} }",
+        "      })).catch(() => { try { server.close(); } catch {} });",
+        "    };",
+        "",
+        "    server.addEventListener('message', (e) => {",
+        "      chain = chain.then(() => handleFrame(e.data)).catch(() => {",
+        "        try { server.close(); } catch {}",
+        "      });",
+        "    });",
+        "    server.addEventListener('close', () => {",
+        "      try { if (remoteSocket) remoteSocket.close(); } catch {}",
+        "    });",
+        "",
+        "    return new Response(null, { status: 101, webSocket: client });",
+        "  }",
+        "};"
+      ].join("\n");
+    }
+
+    function updateWorkerCode() {
+      const uuid = document.getElementById('cfg-worker-uuid').value;
+      const path = document.getElementById('cfg-worker-path').value;
+      document.getElementById('worker-code').value = buildWorkerScript(uuid, path);
+    }
+
+    async function regenerateWorker() {
+      const res = await fetch('/api/worker/generate', { method: 'POST' });
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById('cfg-worker-uuid').value = data.worker_uuid;
+      document.getElementById('cfg-worker-path').value = data.worker_path;
+      updateWorkerCode();
+      document.getElementById('regen-hint').textContent = 'Обновите код в Cloudflare и нажмите «Сохранить и применить».';
+    }
+
     async function copyWorkerCode() {
       const code = document.getElementById('worker-code').value;
       try {
@@ -459,17 +505,22 @@ export default {
       const cfg = await res.json();
       document.getElementById('cfg-worker-mode').value = cfg.worker_mode || 'custom';
       document.getElementById('cfg-custom-worker').value = cfg.custom_worker_url || '';
+      document.getElementById('cfg-worker-uuid').value = cfg.worker_uuid || '';
+      document.getElementById('cfg-worker-path').value = cfg.worker_path || '';
       document.getElementById('cfg-vless').value = cfg.vless_link || '';
       document.getElementById('cfg-http-proxy').value = cfg.tier2_proxy || '';
       document.getElementById('cfg-sysproxy').checked = !!cfg.auto_system_proxy;
       document.getElementById('cfg-autoport').checked = !!cfg.auto_port;
       toggleWorkerField();
+      updateWorkerCode();
     }
 
     async function saveConfig() {
       const payload = {
         worker_mode: document.getElementById('cfg-worker-mode').value,
         custom_worker_url: document.getElementById('cfg-custom-worker').value.trim(),
+        worker_uuid: document.getElementById('cfg-worker-uuid').value.trim(),
+        worker_path: document.getElementById('cfg-worker-path').value.trim(),
         vless_link: document.getElementById('cfg-vless').value.trim(),
         tier2_proxy: document.getElementById('cfg-http-proxy').value.trim(),
         auto_system_proxy: document.getElementById('cfg-sysproxy').checked,
@@ -482,6 +533,7 @@ export default {
       });
       const toast = document.getElementById('save-toast');
       if (res.ok) {
+        document.getElementById('regen-hint').textContent = '';
         toast.textContent = 'Настройки применены!';
         setTimeout(() => toast.textContent = '', 3000);
         refreshStatus();
