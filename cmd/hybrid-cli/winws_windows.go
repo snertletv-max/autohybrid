@@ -38,6 +38,31 @@ workers.dev
 localhost
 `
 
+const defaultYouTubeList = `youtube.com
+youtu.be
+ytimg.com
+ggpht.com
+googlevideo.com
+youtube-nocookie.com
+youtubei.googleapis.com
+jnn-pa.googleapis.com
+wide-youtube.l.google.com
+`
+
+const defaultDiscordList = `discord.com
+discord.gg
+discordapp.com
+discordapp.net
+discord.media
+discord.co
+discord.new
+discord.gift
+discord.gifts
+discordstatus.com
+dis.gd
+discord-attachments-uploads-prd.storage.googleapis.com
+`
+
 type WinwsManager struct {
 	mu           sync.Mutex
 	cmd          *exec.Cmd
@@ -168,6 +193,8 @@ func (m *WinwsManager) ensureBinariesLocked(extraExcludes []string) (string, err
 
 	excludeContent := buildExcludeFileContent(extraExcludes)
 	_ = os.WriteFile(filepath.Join(binDir, "exclude.txt"), []byte(excludeContent), 0644)
+	_ = os.WriteFile(filepath.Join(binDir, "list-youtube.txt"), []byte(defaultYouTubeList), 0644)
+	_ = os.WriteFile(filepath.Join(binDir, "list-discord.txt"), []byte(defaultDiscordList), 0644)
 
 	m.binDir = binDir
 	return binDir, nil
@@ -267,6 +294,77 @@ func (m *WinwsManager) Status() (running bool, id, name, lastErr string, admin b
 	return m.running, m.activeID, m.activeName, m.lastErr, isRunningAsAdmin(), m.autoScanning
 }
 
+func extractTCPDesyncFlags(args []string) []string {
+	lastNew := -1
+	for i, a := range args {
+		if a == "--new" {
+			lastNew = i
+		}
+	}
+	seg := args
+	if lastNew >= 0 && lastNew+1 < len(args) {
+		seg = args[lastNew+1:]
+	}
+	out := make([]string, 0, len(seg))
+	for _, a := range seg {
+		if strings.HasPrefix(a, "--wf-") ||
+			strings.HasPrefix(a, "--filter-tcp=") ||
+			strings.HasPrefix(a, "--filter-udp=") ||
+			strings.HasPrefix(a, "--hostlist=") ||
+			strings.HasPrefix(a, "--hostlist-exclude=") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func shortStrategyName(name string) string {
+	if idx := strings.Index(name, "("); idx > 0 {
+		name = strings.TrimSpace(name[:idx])
+	}
+	runes := []rune(name)
+	if len(runes) > 32 {
+		return string(runes[:32])
+	}
+	return name
+}
+
+func buildCompositeStrategy(ytStrat, dcStrat Strategy) Strategy {
+	ytFlags := extractTCPDesyncFlags(ytStrat.Args)
+	dcFlags := extractTCPDesyncFlags(dcStrat.Args)
+
+	args := []string{
+		"--wf-tcp=80,443,8443", "--wf-udp=443,50000-50100",
+		// QUIC UDP 443 для YouTube
+		"--filter-udp=443", "--hostlist={BIN}/list-youtube.txt",
+		"--dpi-desync=fake", "--dpi-desync-repeats=6",
+		"--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
+		// QUIC UDP 443 для Discord
+		"--filter-udp=443", "--hostlist={BIN}/list-discord.txt",
+		"--dpi-desync=fake", "--dpi-desync-repeats=6",
+		"--dpi-desync-fake-quic={BIN}/quic_initial_www_google_com.bin", "--new",
+		// Голос Discord UDP 50000-50100
+		"--filter-udp=50000-50100", "--filter-l7=discord,stun",
+		"--dpi-desync=fake", "--dpi-desync-repeats=6", "--new",
+		// Персональное TCP-правило для YouTube
+		"--filter-tcp=80,443,8443", "--hostlist={BIN}/list-youtube.txt",
+	}
+	args = append(args, ytFlags...)
+	args = append(args,
+		"--new",
+		// Персональное TCP-правило для Discord
+		"--filter-tcp=80,443,8443", "--hostlist={BIN}/list-discord.txt",
+	)
+	args = append(args, dcFlags...)
+
+	return Strategy{
+		ID:   "auto-composite",
+		Name: fmt.Sprintf("Комбо (YT: %s + DC: %s)", shortStrategyName(ytStrat.Name), shortStrategyName(dcStrat.Name)),
+		Args: args,
+	}
+}
+
 func probeDirectBytes(targetURL string, minBytes int) (int, int64, error) {
 	client := &http.Client{
 		Timeout: 5 * time.Second,
@@ -299,6 +397,45 @@ func probeDirectBytes(targetURL string, minBytes int) (int, int64, error) {
 	return len(data), ms, fmt.Errorf("получено только %d байт", len(data))
 }
 
+func runTier2Probes() (ytScore int, ytMsTotal int64, dcOK bool, dcMs int64, summary string) {
+	var ytBytes, imgBytes, dcBytes int
+	var ytMs, imgMs int64
+	var ytErr, imgErr, dcErr error
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); ytBytes, ytMs, ytErr = probeDirectBytes("https://www.youtube.com/", 32768) }()
+	go func() {
+		defer wg.Done()
+		imgBytes, imgMs, imgErr = probeDirectBytes("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", 16384)
+	}()
+	go func() { defer wg.Done(); dcBytes, dcMs, dcErr = probeDirectBytes("https://discord.com/", 10240) }()
+	wg.Wait()
+
+	ytTag := fmt.Sprintf("YouTube:FAIL(%dB)", ytBytes)
+	if ytErr == nil {
+		ytScore += 2
+		ytMsTotal += ytMs
+		ytTag = fmt.Sprintf("YouTube:OK(%dмс)", ytMs)
+	}
+
+	imgTag := fmt.Sprintf("Media>16K:FAIL(%dB)", imgBytes)
+	if imgErr == nil {
+		ytScore += 2
+		ytMsTotal += imgMs
+		imgTag = fmt.Sprintf("Media>16K:OK(%dмс)", imgMs)
+	}
+
+	dcTag := fmt.Sprintf("Discord:FAIL(%dB)", dcBytes)
+	if dcErr == nil {
+		dcOK = true
+		dcTag = fmt.Sprintf("Discord:OK(%dмс)", dcMs)
+	}
+
+	summary = fmt.Sprintf("%s | %s | %s", ytTag, imgTag, dcTag)
+	return
+}
+
 func (m *WinwsManager) AutoSelect(strategies []Strategy, extraExcludes []string) (Strategy, string, bool) {
 	m.mu.Lock()
 	if m.autoScanning {
@@ -319,72 +456,77 @@ func (m *WinwsManager) AutoSelect(strategies []Strategy, extraExcludes []string)
 	}
 
 	var report []string
-	var best Strategy
-	bestScore := -1
-	bestMs := int64(1 << 60)
+	var bestAll, bestYT, bestDC Strategy
+	bestAllScore, bestYTScore := -1, 0
+	bestAllMs := int64(1 << 60)
+	bestYTMs := int64(1 << 60)
+	bestDCMs := int64(1 << 60)
+	hasDC := false
 
 	for _, s := range strategies {
+		if s.ID == "auto-composite" {
+			continue
+		}
 		if err := m.Start(s, extraExcludes); err != nil {
 			report = append(report, fmt.Sprintf("[FAIL] %s — не запустилась (%v)", s.Name, err))
 			continue
 		}
 		time.Sleep(450 * time.Millisecond)
 
-		var ytBytes, imgBytes, dcBytes int
-		var ytMs, imgMs, dcMs int64
-		var ytErr, imgErr, dcErr error
-
-		var wg sync.WaitGroup
-		wg.Add(3)
-		go func() { defer wg.Done(); ytBytes, ytMs, ytErr = probeDirectBytes("https://www.youtube.com/", 32768) }()
-		go func() {
-			defer wg.Done()
-			imgBytes, imgMs, imgErr = probeDirectBytes("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", 16384)
-		}()
-		go func() { defer wg.Done(); dcBytes, dcMs, dcErr = probeDirectBytes("https://discord.com/", 10240) }()
-		wg.Wait()
-
-		score := 0
-		totalMs := int64(0)
-
-		ytTag := fmt.Sprintf("YouTube:FAIL(%dB)", ytBytes)
-		if ytErr == nil {
-			score += 2
-			totalMs += ytMs
-			ytTag = fmt.Sprintf("YouTube:OK(%dмс)", ytMs)
-		}
-
-		imgTag := fmt.Sprintf("Media>16K:FAIL(%dB)", imgBytes)
-		if imgErr == nil {
-			score += 2
-			totalMs += imgMs
-			imgTag = fmt.Sprintf("Media>16K:OK(%dмс)", imgMs)
-		}
-
-		dcTag := fmt.Sprintf("Discord:FAIL(%dB)", dcBytes)
-		if dcErr == nil {
-			score += 1
+		ytScore, ytMs, dcOK, dcMs, line := runTier2Probes()
+		totalScore := ytScore
+		totalMs := ytMs
+		if dcOK {
+			totalScore++
 			totalMs += dcMs
-			dcTag = fmt.Sprintf("Discord:OK(%dмс)", dcMs)
 		}
 
-		report = append(report, fmt.Sprintf("[%d/5] %s -> %s | %s | %s", score, s.Name, ytTag, imgTag, dcTag))
+		report = append(report, fmt.Sprintf("[%d/5] %s -> %s", totalScore, s.Name, line))
 
-		if score > bestScore || (score == bestScore && score > 0 && totalMs < bestMs) {
-			bestScore = score
-			bestMs = totalMs
-			best = s
+		if ytScore > bestYTScore || (ytScore == bestYTScore && ytScore > 0 && ytMs < bestYTMs) {
+			bestYTScore = ytScore
+			bestYTMs = ytMs
+			bestYT = s
 		}
-		if score == 5 && totalMs < 2500 {
-			report = append(report, fmt.Sprintf("\nВыбрана оптимальная стратегия Tier 2: %s (%d мс)", s.Name, totalMs))
+		if dcOK && dcMs < bestDCMs {
+			hasDC = true
+			bestDCMs = dcMs
+			bestDC = s
+		}
+		if totalScore > bestAllScore || (totalScore == bestAllScore && totalScore > 0 && totalMs < bestAllMs) {
+			bestAllScore = totalScore
+			bestAllMs = totalMs
+			bestAll = s
+		}
+
+		if totalScore == 5 && totalMs < 2500 {
+			report = append(report, fmt.Sprintf("\nВыбрана единая оптимальная стратегия Tier 2: %s (%d мс)", s.Name, totalMs))
 			return s, strings.Join(report, "\n"), true
 		}
 	}
 
-	if bestScore > 0 {
-		_ = m.Start(best, extraExcludes)
-		report = append(report, fmt.Sprintf("\nВыбрана лучшая стратегия Tier 2 (%d/5): %s", bestScore, best.Name))
-		return best, strings.Join(report, "\n"), true
+	// Если единой стратегии на 5/5 нет, но есть рабочие модули отдельно для YouTube и Discord — собираем Комбо
+	if bestAllScore < 5 && bestYTScore > 0 && hasDC {
+		combo := buildCompositeStrategy(bestYT, bestDC)
+		if err := m.Start(combo, extraExcludes); err == nil {
+			time.Sleep(450 * time.Millisecond)
+			cYT, cYTMs, cDC, cDCMs, cLine := runTier2Probes()
+			cScore := cYT
+			if cDC {
+				cScore++
+			}
+			report = append(report, fmt.Sprintf("\n[КОМБО %d/5] %s -> %s", cScore, combo.Name, cLine))
+			if cScore >= bestAllScore {
+				report = append(report, fmt.Sprintf("Активирована собранная комбо-стратегия (%d мс)! YouTube и Discord идут по своим профилям, RuTracker (Tier 1) не затрагивается.", cYTMs+cDCMs))
+				return combo, strings.Join(report, "\n"), true
+			}
+		}
+	}
+
+	if bestAllScore > 0 {
+		_ = m.Start(bestAll, extraExcludes)
+		report = append(report, fmt.Sprintf("\nВыбрана лучшая стратегия Tier 2 (%d/5): %s", bestAllScore, bestAll.Name))
+		return bestAll, strings.Join(report, "\n"), true
 	}
 
 	m.Stop()
