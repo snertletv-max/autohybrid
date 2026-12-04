@@ -85,6 +85,7 @@ type LogEntry struct {
 type Config struct {
 	ListenAddr  string
 	AutoPort    bool
+	WorkerDial  func(host string) (net.Conn, error)
 	WorkerProxy string
 	VlessProxy  string
 	Tier2Proxy  string
@@ -156,7 +157,7 @@ func (e *Engine) ForceTier2(domain string) {
 		return
 	}
 	target := cache.TierWorker
-	if e.cfg.WorkerProxy == "" {
+	if !e.hasWorker() {
 		target = cache.TierVless
 	}
 	e.cacheMu.RLock()
@@ -374,8 +375,12 @@ func needsVlessFirst(hostOnly string) bool {
 	return false
 }
 
+func (e *Engine) hasWorker() bool {
+	return e.cfg.WorkerDial != nil || e.cfg.WorkerProxy != ""
+}
+
 func (e *Engine) hasAnyTier2() bool {
-	return e.cfg.WorkerProxy != "" || e.cfg.VlessProxy != "" || e.cfg.Tier2Proxy != ""
+	return e.hasWorker() || e.cfg.VlessProxy != "" || e.cfg.Tier2Proxy != ""
 }
 
 func (e *Engine) vlessOrFallbackAddr() string {
@@ -387,7 +392,7 @@ func (e *Engine) vlessOrFallbackAddr() string {
 
 func (e *Engine) tryWorkerThenVless(host string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
 	var lastErr error
-	if e.cfg.WorkerProxy != "" {
+	if e.hasWorker() {
 		conn, resp, err := e.tryTier(cache.TierWorker, host, clientHello)
 		if err == nil {
 			return conn, resp, cache.TierWorker, nil
@@ -416,7 +421,7 @@ func (e *Engine) tryVlessThenWorker(host string, clientHello []byte) (net.Conn, 
 		}
 		lastErr = err
 	}
-	if e.cfg.WorkerProxy != "" {
+	if e.hasWorker() {
 		conn, resp, err := e.tryTier(cache.TierWorker, host, clientHello)
 		if err == nil {
 			return conn, resp, cache.TierWorker, nil
@@ -536,31 +541,45 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 		return readServerHello(conn, 2500*time.Millisecond)
 
 	case cache.TierDPI:
-		// Стратегия 1: мягкий разрез на 2 байта (надёжно открывает RuTracker)
-		conn1, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
+		strategies := []func(net.Conn, []byte) error{
+			dpi.WriteSimpleSplitTLS,
+			dpi.WriteTCPSplitSNI,
+			dpi.WriteFragmentedTLS,
 		}
-		if werr := dpi.WriteSimpleSplitTLS(conn1, clientHello); werr == nil {
-			if c, resp, rerr := readServerHello(conn1, 2200*time.Millisecond); rerr == nil {
+		var lastErr error
+		for _, strat := range strategies {
+			conn, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
+			}
+			if werr := strat(conn, clientHello); werr != nil {
+				conn.Close()
+				lastErr = werr
+				continue
+			}
+			c, resp, rerr := readServerHello(conn, 2500*time.Millisecond)
+			if rerr == nil {
 				return c, resp, nil
 			}
-		} else {
-			conn1.Close()
+			lastErr = rerr
 		}
-
-		// Стратегия 2: множественный разрез внутри SNI (для узлов YouTube)
-		conn2, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
+		if lastErr == nil {
+			lastErr = errors.New("all DPI strategies failed")
 		}
-		if err := dpi.WriteFragmentedTLS(conn2, clientHello); err != nil {
-			conn2.Close()
-			return nil, nil, err
-		}
-		return readServerHello(conn2, 3000*time.Millisecond)
+		return nil, nil, lastErr
 
 	case cache.TierWorker:
+		if e.cfg.WorkerDial != nil {
+			conn, err := e.cfg.WorkerDial(host)
+			if err != nil {
+				return nil, nil, err
+			}
+			if _, err := conn.Write(clientHello); err != nil {
+				conn.Close()
+				return nil, nil, err
+			}
+			return readServerHello(conn, 6000*time.Millisecond)
+		}
 		if e.cfg.WorkerProxy == "" {
 			return nil, nil, errors.New("worker не настроен")
 		}
