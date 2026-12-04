@@ -55,8 +55,10 @@ var winwsHandledSuffixes = []string{
 	"discordapp.com",
 }
 
-// Сервисы с зарубежным геоблоком или IP-блоком — требуют Tier 4 (VLESS) или Tier 3 (Worker).
+// Сервисы с зарубежным геоблоком, санкциями или IP-блоком — требуют Tier 4 (VLESS) или Tier 3 (Worker).
 var forceGeoBlockedSuffixes = []string{
+	"etsy.com",
+	"etsystatic.com",
 	"gemini.google.com",
 	"generativelanguage.googleapis.com",
 	"aistudio.google.com",
@@ -81,6 +83,21 @@ var forceGeoBlockedSuffixes = []string{
 	"instagram.com",
 	"cdninstagram.com",
 	"fbcdn.net",
+	"canva.com",
+	"notion.so",
+	"figma.com",
+	"patreon.com",
+	"linkedin.com",
+	"medium.com",
+	"intel.com",
+	"nvidia.com",
+	"dell.com",
+	"nike.com",
+	"ikea.com",
+	"booking.com",
+	"airbnb.com",
+	"coursera.org",
+	"udemy.com",
 }
 
 var forceVlessFirstIPPrefixes = []string{
@@ -104,6 +121,8 @@ type Config struct {
 	AutoPort     bool
 	WinwsActive  bool
 	Tier1Domains []string
+	Tier4Domains []string
+	Tier4AllGeo  bool
 	WorkerDial   func(host string) (net.Conn, error)
 	WorkerProxy  string
 	VlessProxy   string
@@ -116,6 +135,8 @@ type Engine struct {
 	cfg        Config
 	cacheMu    sync.RWMutex
 	cache      *cache.Store
+	dpiPrefMu  sync.RWMutex
+	dpiPref    map[string]int
 	mu         sync.RWMutex
 	listener   net.Listener
 	actualAddr string
@@ -126,9 +147,10 @@ type Engine struct {
 
 func New(cfg Config) *Engine {
 	return &Engine{
-		cfg:   cfg,
-		cache: cache.New(cfg.CachePath),
-		logs:  make([]LogEntry, 0, 100),
+		cfg:     cfg,
+		cache:   cache.New(cfg.CachePath),
+		dpiPref: make(map[string]int),
+		logs:    make([]LogEntry, 0, 100),
 	}
 }
 
@@ -196,6 +218,11 @@ func (e *Engine) ClearCache() {
 	}
 	e.cache = cache.New(e.cfg.CachePath)
 	e.cacheMu.Unlock()
+
+	e.dpiPrefMu.Lock()
+	e.dpiPref = make(map[string]int)
+	e.dpiPrefMu.Unlock()
+
 	e.addLog("system", "INFO", true, "Кэш маршрутов очищен")
 }
 
@@ -397,11 +424,33 @@ func matchesSuffix(domain string, list []string) bool {
 	return false
 }
 
+func isDomesticDomain(domain string) bool {
+	d := strings.ToLower(domain)
+	return strings.HasSuffix(d, ".ru") ||
+		strings.HasSuffix(d, ".xn--p1ai") ||
+		strings.HasSuffix(d, ".su") ||
+		d == "vk.com" || strings.HasSuffix(d, ".vk.com") ||
+		d == "yandex.net" || strings.HasSuffix(d, ".yandex.net")
+}
+
 func (e *Engine) isTier1Domain(domain string) bool {
 	if len(e.cfg.Tier1Domains) > 0 {
 		return matchesSuffix(domain, e.cfg.Tier1Domains)
 	}
 	return matchesSuffix(domain, defaultTier1Suffixes)
+}
+
+func (e *Engine) isGeoBlockedDomain(domain string) bool {
+	if matchesSuffix(domain, forceGeoBlockedSuffixes) {
+		return true
+	}
+	if len(e.cfg.Tier4Domains) > 0 && matchesSuffix(domain, e.cfg.Tier4Domains) {
+		return true
+	}
+	if e.cfg.Tier4AllGeo && !isDomesticDomain(domain) {
+		return true
+	}
+	return false
 }
 
 func needsVlessFirst(hostOnly string) bool {
@@ -476,7 +525,7 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierDirect, errors.New("ошибка прямого доступа к Cloudflare")
 	}
 
-	// 2. Tier 1 (RuTracker и домены списка Tier 1) — строго через TLS-разрез (desync.go), резерв только Tier 4 VLESS
+	// 2. Tier 1 (RuTracker и домены списка Tier 1) — строго через быстрый TLS-разрез (desync.go), резерв Tier 4 VLESS
 	if e.isTier1Domain(domain) {
 		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
 			return conn, resp, cache.TierDPI, nil
@@ -486,32 +535,10 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 				return conn, resp, cache.TierVless, nil
 			}
 		}
-		return nil, nil, cache.TierDPI, errors.New("Tier 1 не прошёл — проверьте, что домен исключён из winws, или подключите Tier 4")
+		return nil, nil, cache.TierDPI, errors.New("Tier 1 не прошёл — проверьте настройки или подключите Tier 4")
 	}
 
-	// 3. Прямые IP Telegram — требуют Tier 4 (VLESS)
-	if needsVlessFirst(hostOnly) {
-		if e.hasAnyExternalTunnel() {
-			return e.tryVlessThenWorker(host, clientHello)
-		}
-		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 4)")
-	}
-
-	// 4. Зарубежные геоблоки (Gemini, Spotify, ChatGPT, WhatsApp) — Tier 4 (VLESS) -> Tier 3 (Worker) -> Direct
-	if matchesSuffix(domain, forceGeoBlockedSuffixes) {
-		if e.hasAnyExternalTunnel() {
-			conn, resp, tier, err := e.tryVlessThenWorker(host, clientHello)
-			if err == nil {
-				return conn, resp, tier, nil
-			}
-		}
-		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
-			return conn, resp, cache.TierDirect, nil
-		}
-		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 4)")
-	}
-
-	// 5. Tier 2 (YouTube, Discord) — если запрос всё же пришёл в прокси
+	// 3. Tier 2 (YouTube, Discord) — если запрос пришёл в прокси, не пускаем его в VLESS, пока работает winws
 	if matchesSuffix(domain, winwsHandledSuffixes) {
 		if e.cfg.WinwsActive {
 			if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
@@ -528,6 +555,28 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 			}
 		}
 		return nil, nil, cache.TierDPI, errors.New("проверьте Tier 2 (winws) или подключите Tier 4 (VLESS)")
+	}
+
+	// 4. Прямые IP Telegram — требуют Tier 4 (VLESS)
+	if needsVlessFirst(hostOnly) {
+		if e.hasAnyExternalTunnel() {
+			return e.tryVlessThenWorker(host, clientHello)
+		}
+		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 4)")
+	}
+
+	// 5. Зарубежные геоблоки и санкции (Etsy, Gemini, Spotify, ChatGPT, WhatsApp и ваш список Tier 4)
+	if e.isGeoBlockedDomain(domain) {
+		if e.hasAnyExternalTunnel() {
+			conn, resp, tier, err := e.tryVlessThenWorker(host, clientHello)
+			if err == nil {
+				return conn, resp, tier, nil
+			}
+		}
+		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
+			return conn, resp, cache.TierDirect, nil
+		}
+		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 4)")
 	}
 
 	// 6. Кэш маршрутов
@@ -580,24 +629,41 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 		return readServerHello(conn, 3500*time.Millisecond, expectTLS)
 
 	case cache.TierDPI:
+		// Первым идёт быстрый разрез на 2 байта (WriteTLSRecordSplit2), без потери 2.5 сек на откате
 		strategies := []func(net.Conn, []byte) error{
-			dpi.WriteTLSRecordSplitSNI,
 			dpi.WriteTLSRecordSplit2,
+			dpi.WriteTLSRecordSplitSNI,
 			dpi.WriteSimpleSplitTLS,
 		}
+
+		order := []int{0, 1, 2}
+		e.dpiPrefMu.RLock()
+		if pref, ok := e.dpiPref[host]; ok && pref > 0 && pref < len(strategies) {
+			order = []int{pref}
+			for i := range strategies {
+				if i != pref {
+					order = append(order, i)
+				}
+			}
+		}
+		e.dpiPrefMu.RUnlock()
+
 		var lastErr error
-		for _, strat := range strategies {
-			conn, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
+		for _, idx := range order {
+			conn, err := net.DialTimeout("tcp", host, 2000*time.Millisecond)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
 			}
-			if werr := strat(conn, clientHello); werr != nil {
+			if werr := strategies[idx](conn, clientHello); werr != nil {
 				conn.Close()
 				lastErr = werr
 				continue
 			}
-			c, resp, rerr := readServerHello(conn, 2500*time.Millisecond, expectTLS)
+			c, resp, rerr := readServerHello(conn, 1800*time.Millisecond, expectTLS)
 			if rerr == nil {
+				e.dpiPrefMu.Lock()
+				e.dpiPref[host] = idx
+				e.dpiPrefMu.Unlock()
 				return c, resp, nil
 			}
 			lastErr = rerr
