@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -16,10 +17,24 @@ import (
 	"github.com/snertletv-max/autohybrid/core/sni"
 )
 
+var errDialFailed = errors.New("tcp dial failed")
+
+// Домены с замедлением (throttling) после рукопожатия — сразу идут в Tier 1.
+var forceDPISuffixes = []string{
+	"youtube.com",
+	"googlevideo.com",
+	"ytimg.com",
+	"ggpht.com",
+	"youtu.be",
+	"discord.com",
+	"discord.gg",
+	"discordapp.com",
+}
+
 type Config struct {
-	ListenAddr string // Например: 127.0.0.1:10808
-	Tier2Proxy string // Опционально: резервный HTTP-прокси (host:port)
-	CachePath  string // Путь к routes.json
+	ListenAddr string
+	Tier2Proxy string
+	CachePath  string
 }
 
 type Engine struct {
@@ -65,39 +80,41 @@ func (e *Engine) Stop() error {
 func (e *Engine) handleClient(clientConn net.Conn) {
 	defer clientConn.Close()
 
-	reader := bufio.NewReader(clientConn)
+	reader := bufio.NewReaderSize(clientConn, 32768)
 	req, err := http.ReadRequest(reader)
 	if err != nil {
 		return
 	}
 
 	if req.Method != http.MethodConnect {
-		// Обычный HTTP пропускаем напрямую
 		e.handlePlainHTTP(clientConn, req)
 		return
 	}
 
-	// Отвечаем браузеру, что туннель готов, чтобы получить TLS ClientHello
 	if _, err := clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
 		return
 	}
 
-	// Читаем первый пакет (TLS ClientHello)
 	_ = clientConn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	buf := make([]byte, 16384)
-	n, err := reader.Read(buf)
-	if err != nil || n == 0 {
+	clientHello, err := readClientHello(reader)
+	if err != nil || len(clientHello) == 0 {
 		return
 	}
 	_ = clientConn.SetReadDeadline(time.Time{})
-	clientHello := buf[:n]
 
+	hostOnly := strings.Split(req.Host, ":")[0]
 	domain := sni.Extract(clientHello)
 	if domain == "" {
-		domain = strings.Split(req.Host, ":")[0]
+		domain = hostOnly
 	}
 
-	targetConn, serverHello, usedTier, err := e.connectWithEscalation(req.Host, domain, clientHello)
+	// Защита кэша: если подключение идёт по голому IP с чужим SNI, разделяем ключ
+	cacheKey := domain
+	if net.ParseIP(hostOnly) != nil && domain != hostOnly {
+		cacheKey = hostOnly + "|" + domain
+	}
+
+	targetConn, serverHello, usedTier, err := e.connectWithEscalation(req.Host, domain, cacheKey, clientHello)
 	if err != nil {
 		log.Printf("[FAIL] %s -> %v", domain, err)
 		return
@@ -106,23 +123,72 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 
 	log.Printf("[Tier %d] %s", usedTier, domain)
 
-	// Отправляем браузеру уже полученный ServerHello
 	if len(serverHello) > 0 {
 		if _, err := clientConn.Write(serverHello); err != nil {
 			return
 		}
 	}
 
-	// Двусторонний проброс оставшегося трафика
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(targetConn, reader); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(clientConn, targetConn); done <- struct{}{} }()
 	<-done
 }
 
-func (e *Engine) connectWithEscalation(host, domain string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
-	// 1. Проверяем кэш
-	if tier, ok := e.cache.Get(domain); ok {
+func readClientHello(r *bufio.Reader) ([]byte, error) {
+	header, err := r.Peek(5)
+	if err != nil || header[0] != 0x16 {
+		buf := make([]byte, 16384)
+		n, rerr := r.Read(buf)
+		if rerr != nil {
+			return nil, rerr
+		}
+		return buf[:n], nil
+	}
+
+	recordLen := int(binary.BigEndian.Uint16(header[3:5]))
+	if recordLen <= 0 || recordLen > 16384 {
+		buf := make([]byte, 16384)
+		n, rerr := r.Read(buf)
+		if rerr != nil {
+			return nil, rerr
+		}
+		return buf[:n], nil
+	}
+
+	full := make([]byte, 5+recordLen)
+	if _, err := io.ReadFull(r, full); err != nil {
+		return nil, err
+	}
+	return full, nil
+}
+
+func needsForcedDPI(domain string) bool {
+	d := strings.ToLower(domain)
+	for _, s := range forceDPISuffixes {
+		if d == s || strings.HasSuffix(d, "."+s) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) connectWithEscalation(host, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
+	// 1. Для доменов с замедлением сразу применяем Tier 1, минуя ложный Tier 0
+	if needsForcedDPI(domain) {
+		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
+			return conn, resp, cache.TierDPI, nil
+		}
+		if e.cfg.Tier2Proxy != "" {
+			if conn, resp, err := e.tryTier(cache.TierTunnel, host, clientHello); err == nil {
+				return conn, resp, cache.TierTunnel, nil
+			}
+		}
+		return nil, nil, cache.TierDPI, errors.New("forced DPI failed")
+	}
+
+	// 2. Проверяем кэш
+	if tier, ok := e.cache.Get(cacheKey); ok {
 		conn, resp, err := e.tryTier(tier, host, clientHello)
 		if err == nil {
 			return conn, resp, tier, nil
@@ -130,22 +196,29 @@ func (e *Engine) connectWithEscalation(host, domain string, clientHello []byte) 
 		log.Printf("[CACHE MISS] %s (Tier %d перестал работать, перепроверяем...)", domain, tier)
 	}
 
-	// 2. Авто-эскалация: Tier 0 -> Tier 1 -> Tier 2
-	tiers := []cache.Tier{cache.TierDirect, cache.TierDPI}
-	if e.cfg.Tier2Proxy != "" {
-		tiers = append(tiers, cache.TierTunnel)
+	// 3. Пробуем Tier 0 (Direct)
+	conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello)
+	if err == nil {
+		e.cache.Set(cacheKey, cache.TierDirect)
+		return conn, resp, cache.TierDirect, nil
 	}
 
-	var lastErr error
-	for _, tier := range tiers {
-		conn, resp, err := e.tryTier(tier, host, clientHello)
-		if err == nil {
-			e.cache.Set(domain, tier)
-			return conn, resp, tier, nil
+	// Если IP вообще не отвечает (dial timeout), Tier 1 пропускаем и идём сразу в Tier 2
+	if !errors.Is(err, errDialFailed) {
+		if conn, resp, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
+			e.cache.Set(cacheKey, cache.TierDPI)
+			return conn, resp, cache.TierDPI, nil
 		}
-		lastErr = err
 	}
-	return nil, nil, cache.TierDirect, lastErr
+
+	if e.cfg.Tier2Proxy != "" {
+		if conn, resp, err2 := e.tryTier(cache.TierTunnel, host, clientHello); err2 == nil {
+			e.cache.Set(cacheKey, cache.TierTunnel)
+			return conn, resp, cache.TierTunnel, nil
+		}
+	}
+
+	return nil, nil, cache.TierDirect, err
 }
 
 func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.Conn, []byte, error) {
@@ -153,7 +226,7 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 	case cache.TierDirect:
 		conn, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
 		}
 		if _, err := conn.Write(clientHello); err != nil {
 			conn.Close()
@@ -164,7 +237,7 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 	case cache.TierDPI:
 		conn, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
 		}
 		if err := dpi.WriteFragmentedTLS(conn, clientHello); err != nil {
 			conn.Close()
