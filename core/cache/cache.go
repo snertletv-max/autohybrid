@@ -11,7 +11,8 @@ type Tier int
 const (
 	TierDirect Tier = 0
 	TierDPI    Tier = 1
-	TierTunnel Tier = 2
+	TierWorker Tier = 2
+	TierVless  Tier = 3
 )
 
 type Store struct {
