@@ -24,14 +24,12 @@ import (
 
 var errDialFailed = errors.New("tcp dial failed")
 
-// Домены Cloudflare — всегда напрямую (без DPI-фрагментации и без петли в Worker).
 var forceDirectSuffixes = []string{
 	"cloudflare.com",
 	"workers.dev",
 	"cloudflareinsights.com",
 }
 
-// Домены с DPI-замедлением — пробуют локальный Tier 1.
 var forceDPISuffixes = []string{
 	"youtube.com",
 	"googlevideo.com",
@@ -43,7 +41,6 @@ var forceDPISuffixes = []string{
 	"discordapp.com",
 }
 
-// Сервисы с геоблоком или жёстким замедлением медиа — сначала Worker (Tier 2a), при сбое VLESS (Tier 2b).
 var forceWorkerFirstSuffixes = []string{
 	"googlevideo.com",
 	"gemini.google.com",
@@ -69,7 +66,6 @@ var forceWorkerFirstSuffixes = []string{
 	"fbcdn.net",
 }
 
-// Прямые IP-подсети Telegram — приоритетно идут в VLESS (Tier 2b).
 var forceVlessFirstIPPrefixes = []string{
 	"149.154.",
 	"91.108.",
@@ -446,7 +442,6 @@ func (e *Engine) cacheSet(key string, tier cache.Tier) {
 }
 
 func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
-	// 0. Домены Cloudflare — всегда напрямую (или через VLESS, но никогда через DPI или Worker)
 	if matchesSuffix(domain, forceDirectSuffixes) {
 		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
 			return conn, resp, cache.TierDirect, nil
@@ -459,7 +454,6 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierDirect, errors.New("ошибка прямого доступа к Cloudflare")
 	}
 
-	// 0a. Прямые IP Telegram — сначала VLESS, затем Worker
 	if needsVlessFirst(hostOnly) {
 		if e.hasAnyTier2() {
 			return e.tryVlessThenWorker(host, clientHello)
@@ -467,7 +461,6 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 2b)")
 	}
 
-	// 0b. Геоблоки и видео YouTube — сначала бесплатный Worker, при сбое VLESS
 	if matchesSuffix(domain, forceWorkerFirstSuffixes) && e.hasAnyTier2() {
 		conn, resp, tier, err := e.tryWorkerThenVless(host, clientHello)
 		if err == nil {
@@ -481,7 +474,6 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, tier, err
 	}
 
-	// 1. Домены с DPI-замедлением — сразу Tier 1, при отказе Tier 2
 	if matchesSuffix(domain, forceDPISuffixes) {
 		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
 			return conn, resp, cache.TierDPI, nil
@@ -492,7 +484,6 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierDPI, errors.New("требуется Worker или VLESS")
 	}
 
-	// 2. Проверяем кэш
 	if tier, ok := e.cacheGet(cacheKey); ok {
 		conn, resp, err := e.tryTier(tier, host, clientHello)
 		if err == nil {
@@ -506,7 +497,6 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		}
 	}
 
-	// 3. Авто-эскалация: Tier 0 -> Tier 1 -> Tier 2a (Worker) -> Tier 2b (VLESS)
 	conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello)
 	if err == nil {
 		e.cacheSet(cacheKey, cache.TierDirect)
@@ -546,15 +536,29 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 		return readServerHello(conn, 2500*time.Millisecond)
 
 	case cache.TierDPI:
-		conn, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
+		// Стратегия 1: мягкий разрез на 2 байта (надёжно открывает RuTracker)
+		conn1, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
 		}
-		if err := dpi.WriteFragmentedTLS(conn, clientHello); err != nil {
-			conn.Close()
+		if werr := dpi.WriteSimpleSplitTLS(conn1, clientHello); werr == nil {
+			if c, resp, rerr := readServerHello(conn1, 2200*time.Millisecond); rerr == nil {
+				return c, resp, nil
+			}
+		} else {
+			conn1.Close()
+		}
+
+		// Стратегия 2: множественный разрез внутри SNI (для узлов YouTube)
+		conn2, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
+		}
+		if err := dpi.WriteFragmentedTLS(conn2, clientHello); err != nil {
+			conn2.Close()
 			return nil, nil, err
 		}
-		return readServerHello(conn, 3000*time.Millisecond)
+		return readServerHello(conn2, 3000*time.Millisecond)
 
 	case cache.TierWorker:
 		if e.cfg.WorkerProxy == "" {
