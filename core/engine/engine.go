@@ -30,32 +30,36 @@ var forceDirectSuffixes = []string{
 	"cloudflareinsights.com",
 }
 
-// Сайты за Cloudflare с DPI-блоком: работают через Tier 1 (или Tier 2b VLESS), но никогда не уходят в Cloudflare Worker.
-var forceDPIOnlySuffixes = []string{
-	"rutracker.org",
-	"rutracker.cc",
-	"rutracker.nl",
-	"t-ru.org",
-}
-
-var forceDPISuffixes = []string{
-	"discord.com",
-	"discord.gg",
-	"discordapp.com",
-}
-
-// Весь Google/Gemini, YouTube, мессенджеры и геоблочные сервисы — единым потоком через Tier 2a (Worker), при отказе Tier 2b (VLESS).
-var forceWorkerFirstSuffixes = []string{
-	"google.com",
-	"googleapis.com",
-	"gstatic.com",
-	"googleusercontent.com",
+// Сайты с DPI-блоком (YouTube, RuTracker, Discord) — при активном winws идут напрямую через WinDivert.
+var winwsHandledSuffixes = []string{
 	"youtube.com",
 	"youtu.be",
 	"ytimg.com",
 	"ggpht.com",
 	"googlevideo.com",
 	"youtube-nocookie.com",
+	"youtubei.googleapis.com",
+	"jnn-pa.googleapis.com",
+	"rutracker.org",
+	"rutracker.cc",
+	"rutracker.nl",
+	"t-ru.org",
+	"discord.com",
+	"discord.gg",
+	"discordapp.com",
+}
+
+// Сервисы с зарубежным геоблоком или IP-блоком — требуют Tier 2 (VLESS / Worker).
+var forceGeoBlockedSuffixes = []string{
+	"gemini.google.com",
+	"generativelanguage.googleapis.com",
+	"aistudio.google.com",
+	"proactivebackend-pa.googleapis.com",
+	"alkalimakersuite-pa.clients6.google.com",
+	"google.com",
+	"googleapis.com",
+	"gstatic.com",
+	"googleusercontent.com",
 	"whatsapp.com",
 	"whatsapp.net",
 	"wa.me",
@@ -92,6 +96,7 @@ type LogEntry struct {
 type Config struct {
 	ListenAddr  string
 	AutoPort    bool
+	WinwsActive bool
 	WorkerDial  func(host string) (net.Conn, error)
 	WorkerProxy string
 	VlessProxy  string
@@ -163,9 +168,9 @@ func (e *Engine) ForceTier2(domain string) {
 	if d == "" {
 		return
 	}
-	target := cache.TierWorker
-	if !e.hasWorker() {
-		target = cache.TierVless
+	target := cache.TierVless
+	if e.vlessOrFallbackAddr() == "" {
+		target = cache.TierWorker
 	}
 	e.cacheMu.RLock()
 	e.cache.Set(d, target)
@@ -306,7 +311,11 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 	}
 	defer targetConn.Close()
 
-	e.addLog(domain, tierLabel(usedTier), true, "")
+	label := tierLabel(usedTier)
+	if e.cfg.WinwsActive && usedTier == cache.TierDirect && matchesSuffix(domain, winwsHandledSuffixes) {
+		label = "Tier 1"
+	}
+	e.addLog(domain, label, true, "")
 
 	if len(serverHello) > 0 {
 		if _, err := clientConn.Write(serverHello); err != nil {
@@ -397,28 +406,6 @@ func (e *Engine) vlessOrFallbackAddr() string {
 	return e.cfg.Tier2Proxy
 }
 
-func (e *Engine) tryWorkerThenVless(host string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
-	var lastErr error
-	if e.hasWorker() {
-		conn, resp, err := e.tryTier(cache.TierWorker, host, clientHello)
-		if err == nil {
-			return conn, resp, cache.TierWorker, nil
-		}
-		lastErr = err
-	}
-	if e.vlessOrFallbackAddr() != "" {
-		conn, resp, err := e.tryTier(cache.TierVless, host, clientHello)
-		if err == nil {
-			return conn, resp, cache.TierVless, nil
-		}
-		lastErr = err
-	}
-	if lastErr == nil {
-		lastErr = errors.New("не настроен Worker или VLESS")
-	}
-	return nil, nil, cache.TierWorker, lastErr
-}
-
 func (e *Engine) tryVlessThenWorker(host string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
 	var lastErr error
 	if e.vlessOrFallbackAddr() != "" {
@@ -454,7 +441,7 @@ func (e *Engine) cacheSet(key string, tier cache.Tier) {
 }
 
 func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
-	// 1. Служебные домены Cloudflare — напрямую (или через VLESS)
+	// 1. Служебные домены Cloudflare — всегда напрямую (или через VLESS)
 	if matchesSuffix(domain, forceDirectSuffixes) {
 		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
 			return conn, resp, cache.TierDirect, nil
@@ -467,20 +454,7 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierDirect, errors.New("ошибка прямого доступа к Cloudflare")
 	}
 
-	// 2. Сайты за Cloudflare (RuTracker и т.п.) — сразу Tier 1, при отказе только Tier 2b (VLESS), без Worker
-	if matchesSuffix(domain, forceDPIOnlySuffixes) {
-		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
-			return conn, resp, cache.TierDPI, nil
-		}
-		if e.vlessOrFallbackAddr() != "" {
-			if conn, resp, err := e.tryTier(cache.TierVless, host, clientHello); err == nil {
-				return conn, resp, cache.TierVless, nil
-			}
-		}
-		return nil, nil, cache.TierDPI, errors.New("Tier 1 не прошёл (сайт за Cloudflare требует Tier 1 или VLESS)")
-	}
-
-	// 3. Прямые IP Telegram — сначала VLESS, затем Worker
+	// 2. Прямые IP Telegram — требуют VLESS (Tier 2b)
 	if needsVlessFirst(hostOnly) {
 		if e.hasAnyTier2() {
 			return e.tryVlessThenWorker(host, clientHello)
@@ -488,57 +462,55 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 2b)")
 	}
 
-	// 4. Google/Gemini, YouTube, геоблоки — сразу Worker (Tier 2a), затем VLESS (Tier 2b), и только потом Tier 1
-	if matchesSuffix(domain, forceWorkerFirstSuffixes) {
+	// 3. YouTube, RuTracker, Discord: если активен пакетный winws — пускаем напрямую через WinDivert (без двойного разреза)
+	if matchesSuffix(domain, winwsHandledSuffixes) {
+		if e.cfg.WinwsActive {
+			if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
+				return conn, resp, cache.TierDirect, nil
+			}
+		} else {
+			if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
+				return conn, resp, cache.TierDPI, nil
+			}
+		}
+		if e.vlessOrFallbackAddr() != "" {
+			if conn, resp, err := e.tryTier(cache.TierVless, host, clientHello); err == nil {
+				return conn, resp, cache.TierVless, nil
+			}
+		}
+		return nil, nil, cache.TierDPI, errors.New("DPI-стратегия не подошла — запустите Автоподбор winws или укажите VLESS")
+	}
+
+	// 4. Зарубежные геоблоки (Gemini, Spotify, ChatGPT, WhatsApp) — приоритетно VLESS, затем Worker, иначе Direct
+	if matchesSuffix(domain, forceGeoBlockedSuffixes) {
 		if e.hasAnyTier2() {
-			conn, resp, tier, err := e.tryWorkerThenVless(host, clientHello)
+			conn, resp, tier, err := e.tryVlessThenWorker(host, clientHello)
 			if err == nil {
 				return conn, resp, tier, nil
 			}
-			if c1, r1, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
-				return c1, r1, cache.TierDPI, nil
-			}
-			return nil, nil, tier, err
 		}
-		if c1, r1, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
-			return c1, r1, cache.TierDPI, nil
+		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
+			return conn, resp, cache.TierDirect, nil
 		}
-		return nil, nil, cache.TierWorker, errors.New("требуется Worker или VLESS")
+		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 2b)")
 	}
 
-	// 5. Домены с DPI-блоком (Discord и т.п.)
-	if matchesSuffix(domain, forceDPISuffixes) {
-		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
-			return conn, resp, cache.TierDPI, nil
-		}
-		if e.hasAnyTier2() {
-			return e.tryWorkerThenVless(host, clientHello)
-		}
-		return nil, nil, cache.TierDPI, errors.New("требуется Worker или VLESS")
-	}
-
-	// 6. Кэш маршрутов
+	// 5. Кэш маршрутов
 	if tier, ok := e.cacheGet(cacheKey); ok {
 		conn, resp, err := e.tryTier(tier, host, clientHello)
 		if err == nil {
 			return conn, resp, tier, nil
 		}
-		if tier == cache.TierWorker && e.vlessOrFallbackAddr() != "" {
-			if c2, r2, err2 := e.tryTier(cache.TierVless, host, clientHello); err2 == nil {
-				e.cacheSet(cacheKey, cache.TierVless)
-				return c2, r2, cache.TierVless, nil
-			}
-		}
 	}
 
-	// 7. Автоэскалация: Tier 0 -> Tier 1 -> Tier 2a/2b
+	// 6. Автоэскалация: Direct (обрабатывается winws, если включён) -> программный DPI -> VLESS / Worker
 	conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello)
 	if err == nil {
 		e.cacheSet(cacheKey, cache.TierDirect)
 		return conn, resp, cache.TierDirect, nil
 	}
 
-	if !errors.Is(err, errDialFailed) {
+	if !e.cfg.WinwsActive && !errors.Is(err, errDialFailed) {
 		if conn, resp, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
 			e.cacheSet(cacheKey, cache.TierDPI)
 			return conn, resp, cache.TierDPI, nil
@@ -546,7 +518,7 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 	}
 
 	if e.hasAnyTier2() {
-		conn, resp, tier, err2 := e.tryWorkerThenVless(host, clientHello)
+		conn, resp, tier, err2 := e.tryVlessThenWorker(host, clientHello)
 		if err2 == nil {
 			e.cacheSet(cacheKey, tier)
 			return conn, resp, tier, nil
@@ -562,7 +534,7 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 
 	switch tier {
 	case cache.TierDirect:
-		conn, err := net.DialTimeout("tcp", host, 2500*time.Millisecond)
+		conn, err := net.DialTimeout("tcp", host, 3500*time.Millisecond)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
 		}
@@ -570,7 +542,7 @@ func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.
 			conn.Close()
 			return nil, nil, err
 		}
-		return readServerHello(conn, 2500*time.Millisecond, expectTLS)
+		return readServerHello(conn, 3500*time.Millisecond, expectTLS)
 
 	case cache.TierDPI:
 		strategies := []func(net.Conn, []byte) error{
@@ -696,17 +668,7 @@ func (e *Engine) handlePlainHTTP(clientConn net.Conn, req *http.Request) {
 	if !strings.Contains(host, ":") {
 		host += ":80"
 	}
-	hostOnly, _, err := net.SplitHostPort(host)
-	if err != nil {
-		hostOnly = host
-	}
-
-	var targetConn net.Conn
-	if matchesSuffix(hostOnly, forceWorkerFirstSuffixes) && e.cfg.WorkerDial != nil {
-		targetConn, err = e.cfg.WorkerDial(host)
-	} else {
-		targetConn, err = net.DialTimeout("tcp", host, 3*time.Second)
-	}
+	targetConn, err := net.DialTimeout("tcp", host, 3*time.Second)
 	if err != nil {
 		return
 	}
