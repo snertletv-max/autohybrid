@@ -36,7 +36,33 @@ const strategiesFile = "strategies.json"
 
 const DefaultPublicWorkerURL = ""
 
+var pacWinwsDomains = []string{
+	"youtube.com",
+	"youtu.be",
+	"ytimg.com",
+	"ggpht.com",
+	"googlevideo.com",
+	"youtube-nocookie.com",
+	"youtubei.googleapis.com",
+	"jnn-pa.googleapis.com",
+	"wide-youtube.l.google.com",
+	"discord.com",
+	"discord.gg",
+	"discordapp.com",
+	"discordapp.net",
+	"discord.media",
+	"discord.co",
+	"discord.new",
+	"discord.gift",
+	"discord.gifts",
+	"discordstatus.com",
+	"dis.gd",
+	"discord-attachments-uploads-prd.storage.googleapis.com",
+}
+
 var pacGeoDomains = []string{
+	"etsy.com",
+	"etsystatic.com",
 	"gemini.google.com",
 	"generativelanguage.googleapis.com",
 	"aistudio.google.com",
@@ -61,6 +87,21 @@ var pacGeoDomains = []string{
 	"instagram.com",
 	"cdninstagram.com",
 	"fbcdn.net",
+	"canva.com",
+	"notion.so",
+	"figma.com",
+	"patreon.com",
+	"linkedin.com",
+	"medium.com",
+	"intel.com",
+	"nvidia.com",
+	"dell.com",
+	"nike.com",
+	"ikea.com",
+	"booking.com",
+	"airbnb.com",
+	"coursera.org",
+	"udemy.com",
 }
 
 var pacTelegramIPPrefixes = []string{
@@ -76,6 +117,8 @@ type AppConfig struct {
 	AutoPort           bool      `json:"auto_port"`
 	AutoSystemProxy    bool      `json:"auto_system_proxy"`
 	Tier1CustomDomains []string  `json:"tier1_custom_domains"`
+	Tier4CustomDomains []string  `json:"tier4_custom_domains"`
+	Tier4AllGeo        bool      `json:"tier4_all_geo"`
 	WinwsEnabled       bool      `json:"winws_enabled"`
 	WinwsStrategyID    string    `json:"winws_strategy_id"`
 	CompositeStrategy  *Strategy `json:"composite_strategy,omitempty"`
@@ -172,6 +215,8 @@ func defaultConfig() AppConfig {
 		AutoPort:           true,
 		AutoSystemProxy:    true,
 		Tier1CustomDomains: []string{},
+		Tier4CustomDomains: []string{},
+		Tier4AllGeo:        false,
 		WinwsEnabled:       true,
 		WinwsStrategyID:    firstID,
 		UpdateURL:          DefaultUpdateManifestURL,
@@ -197,6 +242,7 @@ func newApp(cfgPath string) *App {
 		cfg.WorkerPath = ""
 		_ = json.Unmarshal(data, &cfg)
 		cfg.Tier1CustomDomains = cleanDomainList(cfg.Tier1CustomDomains)
+		cfg.Tier4CustomDomains = cleanDomainList(cfg.Tier4CustomDomains)
 		if cfg.WinwsStrategyID == "" && len(pack.Strategies) > 0 {
 			cfg.WinwsStrategyID = pack.Strategies[0].ID
 		}
@@ -305,6 +351,7 @@ func (a *App) buildPACScript() string {
 	tun := a.tun
 	cfg := a.cfg
 	tier1 := a.allTier1DomainsLocked()
+	tier4Custom := append([]string(nil), cfg.Tier4CustomDomains...)
 	a.mu.Unlock()
 
 	if eng == nil || !eng.IsRunning() || eng.ActualAddr() == "" {
@@ -314,33 +361,52 @@ func (a *App) buildPACScript() string {
 	proxyAddr := eng.ActualAddr()
 	hasExternal := (tun != nil && (tun.HasWorker() || tun.VlessProxyAddr() != "")) || strings.TrimSpace(cfg.Tier2Proxy) != ""
 
-	var routed []string
-	routed = append(routed, tier1...)
-	if hasExternal {
-		routed = append(routed, pacGeoDomains...)
+	wRun, _, _, _, _, _ := a.winws.Status()
+	tier2 := []string{}
+	if wRun {
+		tier2 = pacWinwsDomains
 	}
-	routed = cleanDomainList(routed)
 
-	domainsJSON, _ := json.Marshal(routed)
+	geo := []string{}
 	prefixes := []string{}
 	if hasExternal {
+		geo = cleanDomainList(append(append([]string(nil), pacGeoDomains...), tier4Custom...))
 		prefixes = pacTelegramIPPrefixes
 	}
+	allGeoRoute := hasExternal && cfg.Tier4AllGeo
+
+	tier1JSON, _ := json.Marshal(tier1)
+	tier2JSON, _ := json.Marshal(tier2)
 	prefixesJSON, _ := json.Marshal(prefixes)
+	geoJSON, _ := json.Marshal(geo)
 
 	return fmt.Sprintf(`function FindProxyForURL(url, host) {
   var h = (host || "").toLowerCase();
   if (!h || isPlainHostName(h) || h === "localhost" || h === "127.0.0.1" || h === "::1") {
     return "DIRECT";
   }
-  if (shExpMatch(h, "*.ru") || shExpMatch(h, "*.xn--p1ai") || h === "workers.dev" || shExpMatch(h, "*.workers.dev")) {
+  if (h.indexOf("192.168.") === 0 || h.indexOf("10.") === 0 || h.indexOf("127.") === 0) {
     return "DIRECT";
   }
-  var domains = %s;
-  for (var i = 0; i < domains.length; i++) {
-    var d = domains[i];
-    if (h === d || dnsDomainIs(h, "." + d)) {
+  if (shExpMatch(h, "*.ru") || shExpMatch(h, "*.xn--p1ai") || shExpMatch(h, "*.su") ||
+      h === "vk.com" || dnsDomainIs(h, ".vk.com") ||
+      h === "yandex.net" || dnsDomainIs(h, ".yandex.net") ||
+      h === "workers.dev" || dnsDomainIs(h, ".workers.dev") ||
+      h === "cloudflare.com" || dnsDomainIs(h, ".cloudflare.com")) {
+    return "DIRECT";
+  }
+  var tier1 = %s;
+  for (var i = 0; i < tier1.length; i++) {
+    var d1 = tier1[i];
+    if (h === d1 || dnsDomainIs(h, "." + d1)) {
       return "PROXY %s; DIRECT";
+    }
+  }
+  var tier2 = %s;
+  for (var k = 0; k < tier2.length; k++) {
+    var d2 = tier2[k];
+    if (h === d2 || dnsDomainIs(h, "." + d2)) {
+      return "DIRECT";
     }
   }
   var ipPrefixes = %s;
@@ -349,9 +415,19 @@ func (a *App) buildPACScript() string {
       return "PROXY %s; DIRECT";
     }
   }
+  if (%t) {
+    return "PROXY %s; DIRECT";
+  }
+  var geo = %s;
+  for (var m = 0; m < geo.length; m++) {
+    var dg = geo[m];
+    if (h === dg || dnsDomainIs(h, "." + dg)) {
+      return "PROXY %s; DIRECT";
+    }
+  }
   return "DIRECT";
 }
-`, string(domainsJSON), proxyAddr, string(prefixesJSON), proxyAddr)
+`, string(tier1JSON), proxyAddr, string(tier2JSON), string(prefixesJSON), proxyAddr, allGeoRoute, proxyAddr, string(geoJSON), proxyAddr)
 }
 
 func (a *App) StartEngine() {
@@ -363,6 +439,7 @@ func (a *App) StartEngine() {
 	cfg := a.cfg
 	strat := a.findStrategyLocked(cfg.WinwsStrategyID)
 	tier1Domains := a.allTier1DomainsLocked()
+	tier4Domains := cleanDomainList(cfg.Tier4CustomDomains)
 	a.mu.Unlock()
 
 	winwsActive := false
@@ -394,6 +471,8 @@ func (a *App) StartEngine() {
 		AutoPort:     cfg.AutoPort,
 		WinwsActive:  winwsActive,
 		Tier1Domains: tier1Domains,
+		Tier4Domains: tier4Domains,
+		Tier4AllGeo:  cfg.Tier4AllGeo,
 		WorkerProxy:  tun.WorkerProxyAddr(),
 		VlessProxy:   tun.VlessProxyAddr(),
 		Tier2Proxy:   cfg.Tier2Proxy,
@@ -594,6 +673,8 @@ func main() {
 			"tier1_status":         tier1Status,
 			"tier1_domains":        tier1All,
 			"tier1_builtin":        pack.Tier1Domains,
+			"tier4_builtin":        pacGeoDomains,
+			"tier4_all_geo":        cfg.Tier4AllGeo,
 			"winws_enabled":        cfg.WinwsEnabled,
 			"winws_running":        wRun,
 			"winws_status":         winwsStatus,
@@ -952,6 +1033,8 @@ func main() {
 		if r.Method == http.MethodPost {
 			var in struct {
 				Tier1CustomDomains []string `json:"tier1_custom_domains"`
+				Tier4CustomDomains []string `json:"tier4_custom_domains"`
+				Tier4AllGeo        bool     `json:"tier4_all_geo"`
 				WinwsEnabled       bool     `json:"winws_enabled"`
 				WinwsStrategyID    string   `json:"winws_strategy_id"`
 				UpdateURL          string   `json:"update_url"`
@@ -974,6 +1057,8 @@ func main() {
 			app.mu.Lock()
 			wasRunning := app.eng != nil && app.eng.IsRunning()
 			app.cfg.Tier1CustomDomains = cleanDomainList(in.Tier1CustomDomains)
+			app.cfg.Tier4CustomDomains = cleanDomainList(in.Tier4CustomDomains)
+			app.cfg.Tier4AllGeo = in.Tier4AllGeo
 			app.cfg.WinwsEnabled = in.WinwsEnabled
 			if strings.TrimSpace(in.WinwsStrategyID) != "" {
 				app.cfg.WinwsStrategyID = strings.TrimSpace(in.WinwsStrategyID)
