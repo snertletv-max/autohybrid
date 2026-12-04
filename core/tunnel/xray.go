@@ -17,11 +17,27 @@ import (
 const DefaultWorkerUUID = "d342d11e-d424-4583-b36e-524ab1f0afa4"
 
 type Manager struct {
-	inst       *xcore.Instance
-	workerAddr string
-	vlessAddr  string
-	workerErr  string
-	vlessErr   string
+	inst         *xcore.Instance
+	workerClient *WorkerClient
+	workerAddr   string
+	vlessAddr    string
+	workerErr    string
+	vlessErr     string
+}
+
+func (m *Manager) HasDirectWorker() bool {
+	return m != nil && m.workerClient != nil
+}
+
+func (m *Manager) HasWorker() bool {
+	return m != nil && (m.workerClient != nil || m.workerAddr != "")
+}
+
+func (m *Manager) DialWorker(targetHost string) (net.Conn, error) {
+	if m == nil || m.workerClient == nil {
+		return nil, errors.New("прямой Worker не настроен")
+	}
+	return m.workerClient.Dial(targetHost)
 }
 
 func (m *Manager) WorkerProxyAddr() string {
@@ -76,7 +92,6 @@ func StartWithLog(workerURL, vlessLink, logPath string) (*Manager, error) {
 	var outbounds []map[string]any
 	var rules []map[string]any
 	var reserved []net.Listener
-	needFrag := false
 
 	releaseReserved := func() {
 		for _, ln := range reserved {
@@ -85,39 +100,45 @@ func StartWithLog(workerURL, vlessLink, logPath string) (*Manager, error) {
 		reserved = nil
 	}
 
-	// 1. Tier 2a — Cloudflare Worker (VLESS over WebSocket + TLS)
+	// 1. Tier 2a — Cloudflare Worker
 	if workerURL != "" {
-		out, useFrag, err := buildWorkerOutbound(workerURL, "out-worker")
-		if err != nil {
-			mgr.workerErr = err.Error()
-		} else {
-			ln, port, err := reserveLocalPort()
+		if strings.HasPrefix(strings.ToLower(workerURL), "vless://") {
+			out, err := parseVlessOutbound(workerURL, "out-worker")
 			if err != nil {
 				mgr.workerErr = err.Error()
 			} else {
-				reserved = append(reserved, ln)
-				mgr.workerAddr = fmt.Sprintf("127.0.0.1:%d", port)
-				inbounds = append(inbounds, map[string]any{
-					"tag":      "in-worker",
-					"listen":   "127.0.0.1",
-					"port":     port,
-					"protocol": "http",
-					"settings": map[string]any{},
-				})
-				outbounds = append(outbounds, out)
-				if useFrag {
-					needFrag = true
+				ln, port, err := reserveLocalPort()
+				if err != nil {
+					mgr.workerErr = err.Error()
+				} else {
+					reserved = append(reserved, ln)
+					mgr.workerAddr = fmt.Sprintf("127.0.0.1:%d", port)
+					inbounds = append(inbounds, map[string]any{
+						"tag":      "in-worker",
+						"listen":   "127.0.0.1",
+						"port":     port,
+						"protocol": "http",
+						"settings": map[string]any{},
+					})
+					outbounds = append(outbounds, out)
+					rules = append(rules, map[string]any{
+						"type":        "field",
+						"inboundTag":  []string{"in-worker"},
+						"outboundTag": "out-worker",
+					})
 				}
-				rules = append(rules, map[string]any{
-					"type":        "field",
-					"inboundTag":  []string{"in-worker"},
-					"outboundTag": "out-worker",
-				})
+			}
+		} else {
+			wc, err := NewWorkerClient(workerURL)
+			if err != nil {
+				mgr.workerErr = err.Error()
+			} else {
+				mgr.workerClient = wc
 			}
 		}
 	}
 
-	// 2. Tier 2b — VLESS Reality / TLS
+	// 2. Tier 2b — VLESS Reality / TLS (через встроенный Xray)
 	if vlessLink != "" {
 		out, err := parseVlessOutbound(vlessLink, "out-vless")
 		if err != nil {
@@ -149,26 +170,6 @@ func StartWithLog(workerURL, vlessLink, logPath string) (*Manager, error) {
 	if len(outbounds) == 0 {
 		releaseReserved()
 		return mgr, nil
-	}
-
-	// Фрагментатор подключается только при явном включении опции worker_frag
-	if needFrag {
-		outbounds = append(outbounds, map[string]any{
-			"tag":      "frag",
-			"protocol": "freedom",
-			"settings": map[string]any{
-				"fragment": map[string]any{
-					"packets":  "tlshello",
-					"length":   "100-200",
-					"interval": "10-20",
-				},
-			},
-			"streamSettings": map[string]any{
-				"sockopt": map[string]any{
-					"tcpNoDelay": true,
-				},
-			},
-		})
 	}
 
 	logCfg := map[string]any{"loglevel": "none"}
@@ -229,87 +230,6 @@ func reserveLocalPort() (net.Listener, int, error) {
 	}
 	addr := ln.Addr().(*net.TCPAddr)
 	return ln, addr.Port, nil
-}
-
-func buildWorkerOutbound(rawURL, tag string) (map[string]any, bool, error) {
-	if strings.HasPrefix(strings.ToLower(rawURL), "vless://") {
-		out, err := parseVlessOutbound(rawURL, tag)
-		return out, false, err
-	}
-
-	normalized := rawURL
-	if !strings.Contains(normalized, "://") {
-		normalized = "https://" + normalized
-	}
-	u, err := url.Parse(normalized)
-	if err != nil || u.Hostname() == "" {
-		return nil, false, errors.New("некорректный адрес Worker (нужен https://имя.логин.workers.dev)")
-	}
-
-	host := u.Hostname()
-	port := 443
-	if u.Port() != "" {
-		if p, perr := strconv.Atoi(u.Port()); perr == nil && p > 0 {
-			port = p
-		}
-	}
-
-	connectAddr := strings.TrimSpace(u.Query().Get("ip"))
-	if connectAddr == "" {
-		connectAddr = host
-	}
-
-	useFrag := u.Query().Get("frag") == "1"
-
-	uuid := u.Query().Get("uuid")
-	if uuid == "" {
-		uuid = DefaultWorkerUUID
-	}
-	wsPath := u.Path
-	if wsPath == "" {
-		wsPath = "/"
-	}
-
-	stream := map[string]any{
-		"network":  "ws",
-		"security": "tls",
-		"tlsSettings": map[string]any{
-			"serverName": host,
-			"alpn":       []string{"http/1.1"},
-		},
-		"wsSettings": map[string]any{
-			"path": wsPath,
-			"headers": map[string]any{
-				"Host": host,
-			},
-		},
-	}
-
-	if useFrag {
-		stream["sockopt"] = map[string]any{
-			"dialerProxy": "frag",
-		}
-	}
-
-	return map[string]any{
-		"tag":      tag,
-		"protocol": "vless",
-		"settings": map[string]any{
-			"vnext": []map[string]any{
-				{
-					"address": connectAddr,
-					"port":    port,
-					"users": []map[string]any{
-						{
-							"id":         uuid,
-							"encryption": "none",
-						},
-					},
-				},
-			},
-		},
-		"streamSettings": stream,
-	}, useFrag, nil
 }
 
 func parseVlessOutbound(link, tag string) (map[string]any, error) {
