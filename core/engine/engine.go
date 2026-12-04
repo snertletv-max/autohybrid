@@ -22,6 +22,13 @@ import (
 	"github.com/snertletv-max/autohybrid/core/sni"
 )
 
+const (
+	ModeAuto   = ""
+	ModeDirect = "tier0"
+	ModeZapret = "tier2"
+	ModeTunnel = "tier3"
+)
+
 var errDialFailed = errors.New("tcp dial failed")
 
 var forceDirectSuffixes = []string{
@@ -30,18 +37,8 @@ var forceDirectSuffixes = []string{
 	"cloudflareinsights.com",
 }
 
-var defaultTier1Suffixes = []string{
-	"rutracker.org",
-	"rutracker.cc",
-	"rutracker.nl",
-	"t-ru.org",
-	"nnmclub.to",
-	"rutor.info",
-	"flibusta.is",
-}
-
-// Сайты Tier 2 (YouTube, Discord) — при активном winws обрабатываются драйвером напрямую.
-var winwsHandledSuffixes = []string{
+// Сайты Tier 2 (Zapret / winws) по умолчанию.
+var defaultTier2Suffixes = []string{
 	"youtube.com",
 	"youtu.be",
 	"ytimg.com",
@@ -50,13 +47,23 @@ var winwsHandledSuffixes = []string{
 	"youtube-nocookie.com",
 	"youtubei.googleapis.com",
 	"jnn-pa.googleapis.com",
+	"wide-youtube.l.google.com",
 	"discord.com",
 	"discord.gg",
 	"discordapp.com",
+	"discordapp.net",
+	"discord.media",
+	"discord.co",
+	"discord.new",
+	"discord.gift",
+	"discord.gifts",
+	"discordstatus.com",
+	"dis.gd",
+	"discord-attachments-uploads-prd.storage.googleapis.com",
 }
 
-// Сервисы с зарубежным геоблоком, санкциями или IP-блоком — требуют Tier 4 (VLESS) или Tier 3 (Worker).
-var forceGeoBlockedSuffixes = []string{
+// Сервисы с зарубежными санкциями, геоблоком или IP-блоком (Tier 3 — Туннель по умолчанию).
+var defaultTier3Suffixes = []string{
 	"etsy.com",
 	"etsystatic.com",
 	"gemini.google.com",
@@ -64,10 +71,6 @@ var forceGeoBlockedSuffixes = []string{
 	"aistudio.google.com",
 	"proactivebackend-pa.googleapis.com",
 	"alkalimakersuite-pa.clients6.google.com",
-	"google.com",
-	"googleapis.com",
-	"gstatic.com",
-	"googleusercontent.com",
 	"whatsapp.com",
 	"whatsapp.net",
 	"wa.me",
@@ -100,7 +103,7 @@ var forceGeoBlockedSuffixes = []string{
 	"udemy.com",
 }
 
-var forceVlessFirstIPPrefixes = []string{
+var forceTunnelIPPrefixes = []string{
 	"149.154.",
 	"91.108.",
 	"91.105.192.",
@@ -108,52 +111,138 @@ var forceVlessFirstIPPrefixes = []string{
 	"194.221.250.",
 }
 
+func DefaultTier2Domains() []string {
+	out := make([]string, len(defaultTier2Suffixes))
+	copy(out, defaultTier2Suffixes)
+	return out
+}
+
+func DefaultTier3Domains() []string {
+	out := make([]string, len(defaultTier3Suffixes))
+	copy(out, defaultTier3Suffixes)
+	return out
+}
+
+func NormalizeMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "tier0", "direct", "0":
+		return ModeDirect
+	case "tier2", "zapret", "winws", "2":
+		return ModeZapret
+	case "tier3", "tunnel", "vless", "3":
+		return ModeTunnel
+	default:
+		return ModeAuto
+	}
+}
+
+func NormalizeDomain(raw string) string {
+	d := strings.ToLower(strings.TrimSpace(raw))
+	d = strings.TrimPrefix(d, "https://")
+	d = strings.TrimPrefix(d, "http://")
+	if idx := strings.Index(d, "/"); idx != -1 {
+		d = d[:idx]
+	}
+	if idx := strings.Index(d, ":"); idx != -1 {
+		d = d[:idx]
+	}
+	d = strings.TrimPrefix(d, "*.")
+	d = strings.TrimPrefix(d, ".")
+	return d
+}
+
 type LogEntry struct {
-	Time    string `json:"time"`
-	Domain  string `json:"domain"`
-	Tier    string `json:"tier"`
-	Success bool   `json:"success"`
-	Detail  string `json:"detail,omitempty"`
+	Time       string `json:"time"`
+	Domain     string `json:"domain"`
+	Tier       string `json:"tier"`
+	Success    bool   `json:"success"`
+	Detail     string `json:"detail,omitempty"`
+	PID        uint32 `json:"pid,omitempty"`
+	Process    string `json:"process,omitempty"`
+	ProcessKey string `json:"process_key,omitempty"`
+	RuleSource string `json:"rule_source,omitempty"`
 }
 
 type Config struct {
-	ListenAddr   string
-	AutoPort     bool
-	WinwsActive  bool
-	Tier1Domains []string
-	Tier4Domains []string
-	Tier4AllGeo  bool
-	WorkerDial   func(host string) (net.Conn, error)
-	WorkerProxy  string
-	VlessProxy   string
-	Tier2Proxy   string
-	CachePath    string
-	OnReady      func(addr string)
+	ListenAddr    string
+	AutoPort      bool
+	WinwsActive   bool
+	Tier1Domains  []string // оставлено для обратной совместимости
+	Tier2Domains  []string
+	Tier3Domains  []string
+	Tier3AllGeo   bool
+	Tier4Domains  []string // алиас для обратной совместимости
+	Tier4AllGeo   bool     // алиас для обратной совместимости
+	DomainRules   map[string]string
+	ProcessRules  map[string]string
+	ProcessLookup func(localPort int) (pid uint32, name string, exePath string)
+	WorkerDial    func(host string) (net.Conn, error)
+	WorkerProxy   string
+	VlessProxy    string
+	Tier2Proxy    string
+	CachePath     string
+	OnReady       func(addr string)
 }
 
 type Engine struct {
-	cfg        Config
-	cacheMu    sync.RWMutex
-	cache      *cache.Store
-	dpiPrefMu  sync.RWMutex
-	dpiPref    map[string]int
-	deadIPMu   sync.RWMutex
-	deadIP     map[string]time.Time
-	mu         sync.RWMutex
-	listener   net.Listener
-	actualAddr string
-	running    bool
-	logMu      sync.RWMutex
-	logs       []LogEntry
+	cfg          Config
+	rulesMu      sync.RWMutex
+	winwsActive  bool
+	tier2Domains []string
+	tier3Domains []string
+	tier3AllGeo  bool
+	domainRules  map[string]string
+	processRules map[string]string
+	cacheMu      sync.RWMutex
+	cache        *cache.Store
+	mu           sync.RWMutex
+	listener     net.Listener
+	actualAddr   string
+	running      bool
+	logMu        sync.RWMutex
+	logs         []LogEntry
 }
 
 func New(cfg Config) *Engine {
+	t2 := make([]string, 0, len(defaultTier2Suffixes)+len(cfg.Tier2Domains))
+	if len(cfg.Tier2Domains) > 0 {
+		t2 = append(t2, cfg.Tier2Domains...)
+	} else {
+		t2 = append(t2, defaultTier2Suffixes...)
+	}
+
+	t3 := make([]string, 0, len(cfg.Tier3Domains)+len(cfg.Tier4Domains))
+	t3 = append(t3, cfg.Tier3Domains...)
+	t3 = append(t3, cfg.Tier4Domains...)
+
+	dRules := make(map[string]string, len(cfg.DomainRules))
+	for k, v := range cfg.DomainRules {
+		nd := NormalizeDomain(k)
+		nm := NormalizeMode(v)
+		if nd != "" && nm != ModeAuto {
+			dRules[nd] = nm
+		}
+	}
+
+	pRules := make(map[string]string, len(cfg.ProcessRules))
+	for k, v := range cfg.ProcessRules {
+		nk := strings.ToLower(strings.TrimSpace(k))
+		nm := NormalizeMode(v)
+		if nk != "" && nm != ModeAuto {
+			pRules[nk] = nm
+		}
+	}
+
 	return &Engine{
-		cfg:     cfg,
-		cache:   cache.New(cfg.CachePath),
-		dpiPref: make(map[string]int),
-		deadIP:  make(map[string]time.Time),
-		logs:    make([]LogEntry, 0, 100),
+		cfg:          cfg,
+		winwsActive:  cfg.WinwsActive,
+		tier2Domains: t2,
+		tier3Domains: t3,
+		tier3AllGeo:  cfg.Tier3AllGeo || cfg.Tier4AllGeo,
+		domainRules:  dRules,
+		processRules: pRules,
+		cache:        cache.New(cfg.CachePath),
+		logs:         make([]LogEntry, 0, 120),
 	}
 }
 
@@ -169,18 +258,136 @@ func (e *Engine) IsRunning() bool {
 	return e.running
 }
 
-func (e *Engine) addLog(domain, tier string, ok bool, detail string) {
+func (e *Engine) SetWinwsActive(active bool) {
+	e.rulesMu.Lock()
+	e.winwsActive = active
+	e.rulesMu.Unlock()
+}
+
+func (e *Engine) SetDomainRule(domain, mode string) {
+	nd := NormalizeDomain(domain)
+	if nd == "" {
+		return
+	}
+	nm := NormalizeMode(mode)
+	e.rulesMu.Lock()
+	if nm == ModeAuto {
+		delete(e.domainRules, nd)
+	} else {
+		e.domainRules[nd] = nm
+	}
+	e.rulesMu.Unlock()
+
+	if nm == ModeAuto {
+		e.addLog(nd, "INFO", true, "Правило сброшено на Авто", 0, "", "", "manual")
+	} else {
+		e.addLog(nd, modeLabel(nm), true, "Режим домена переключён вручную", 0, "", "", "manual")
+	}
+}
+
+func (e *Engine) SetProcessRule(key, mode string) {
+	nk := strings.ToLower(strings.TrimSpace(key))
+	if nk == "" {
+		return
+	}
+	nm := NormalizeMode(mode)
+	e.rulesMu.Lock()
+	if nm == ModeAuto {
+		delete(e.processRules, nk)
+	} else {
+		e.processRules[nk] = nm
+	}
+	e.rulesMu.Unlock()
+
+	if nm == ModeAuto {
+		e.addLog(nk, "INFO", true, "Правило процесса сброшено на Авто", 0, "", nk, "manual")
+	} else {
+		e.addLog(nk, modeLabel(nm), true, "Режим процесса переключён вручную", 0, "", nk, "manual")
+	}
+}
+
+func (e *Engine) GetDomainRules() map[string]string {
+	e.rulesMu.RLock()
+	defer e.rulesMu.RUnlock()
+	out := make(map[string]string, len(e.domainRules))
+	for k, v := range e.domainRules {
+		out[k] = v
+	}
+	return out
+}
+
+func (e *Engine) GetProcessRules() map[string]string {
+	e.rulesMu.RLock()
+	defer e.rulesMu.RUnlock()
+	out := make(map[string]string, len(e.processRules))
+	for k, v := range e.processRules {
+		out[k] = v
+	}
+	return out
+}
+
+// GetActiveTier2Domains возвращает актуальный список доменов для winws:
+// базовый список Tier 2 + пользовательские домены в Tier 2, исключая переведённые в Tier 0 или Tier 3.
+func (e *Engine) GetActiveTier2Domains() []string {
+	e.rulesMu.RLock()
+	defer e.rulesMu.RUnlock()
+
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(e.tier2Domains)+len(e.domainRules))
+
+	add := func(d string) {
+		nd := NormalizeDomain(d)
+		if nd == "" || seen[nd] {
+			return
+		}
+		if rule, ok := e.domainRules[nd]; ok && rule != ModeZapret {
+			return
+		}
+		seen[nd] = true
+		out = append(out, nd)
+	}
+
+	for _, d := range e.tier2Domains {
+		add(d)
+	}
+	for d, mode := range e.domainRules {
+		if mode == ModeZapret {
+			add(d)
+		}
+	}
+	return out
+}
+
+func (e *Engine) ForceTier2(domain string) {
+	e.SetDomainRule(domain, ModeTunnel)
+}
+
+func (e *Engine) ClearCache() {
+	e.cacheMu.Lock()
+	if e.cfg.CachePath != "" {
+		_ = os.Remove(e.cfg.CachePath)
+	}
+	e.cache = cache.New(e.cfg.CachePath)
+	e.cacheMu.Unlock()
+	e.addLog("system", "INFO", true, "Кэш маршрутов очищен", 0, "", "", "")
+}
+
+func (e *Engine) addLog(domain, tier string, ok bool, detail string, pid uint32, procName, procKey, source string) {
 	entry := LogEntry{
-		Time:    time.Now().Format("15:04:05"),
-		Domain:  domain,
-		Tier:    tier,
-		Success: ok,
-		Detail:  detail,
+		Time:       time.Now().Format("15:04:05"),
+		Domain:     domain,
+		Tier:       tier,
+		Success:    ok,
+		Detail:     detail,
+		PID:        pid,
+		Process:    procName,
+		ProcessKey: procKey,
+		RuleSource: source,
 	}
 	e.logMu.Lock()
 	e.logs = append(e.logs, entry)
-	if len(e.logs) > 80 {
-		e.logs = e.logs[len(e.logs)-80:]
+	if len(e.logs) > 120 {
+		e.logs = e.logs[len(e.logs)-120:]
 	}
 	e.logMu.Unlock()
 }
@@ -193,44 +400,6 @@ func (e *Engine) GetLogs() []LogEntry {
 		out[i] = e.logs[len(e.logs)-1-i]
 	}
 	return out
-}
-
-func (e *Engine) ForceTier2(domain string) {
-	d := strings.TrimSpace(domain)
-	if d == "" {
-		return
-	}
-	target := cache.TierVless
-	if e.vlessOrFallbackAddr() == "" {
-		if e.hasWorker() {
-			target = cache.TierWorker
-		} else {
-			target = cache.TierDPI
-		}
-	}
-	e.cacheMu.RLock()
-	e.cache.Set(d, target)
-	e.cacheMu.RUnlock()
-	e.addLog(d, tierLabel(target), true, "Добавлен в туннель вручную")
-}
-
-func (e *Engine) ClearCache() {
-	e.cacheMu.Lock()
-	if e.cfg.CachePath != "" {
-		_ = os.Remove(e.cfg.CachePath)
-	}
-	e.cache = cache.New(e.cfg.CachePath)
-	e.cacheMu.Unlock()
-
-	e.dpiPrefMu.Lock()
-	e.dpiPref = make(map[string]int)
-	e.dpiPrefMu.Unlock()
-
-	e.deadIPMu.Lock()
-	e.deadIP = make(map[string]time.Time)
-	e.deadIPMu.Unlock()
-
-	e.addLog("system", "INFO", true, "Кэш маршрутов очищен")
 }
 
 func (e *Engine) listen() (net.Listener, error) {
@@ -272,8 +441,8 @@ func (e *Engine) Start() error {
 	e.running = true
 	e.mu.Unlock()
 
-	log.Printf("[Kirill] Локальный шлюз Tier 1/3/4 запущен на %s", actualAddr)
-	e.addLog("system", "INFO", true, "Шлюз Tier 1/3/4 запущен на "+actualAddr)
+	log.Printf("[Kirill] 3-уровневый маршрутизатор запущен на %s", actualAddr)
+	e.addLog("system", "INFO", true, "Маршрутизатор Tier 0 / Tier 2 / Tier 3 запущен на "+actualAddr, 0, "", "", "")
 	if e.cfg.OnReady != nil {
 		e.cfg.OnReady(actualAddr)
 	}
@@ -310,8 +479,27 @@ func (e *Engine) Stop() error {
 	return nil
 }
 
+func (e *Engine) lookupClientProcess(conn net.Conn) (pid uint32, procName, exePath, procKey string) {
+	if e.cfg.ProcessLookup == nil {
+		return 0, "", "", ""
+	}
+	tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr)
+	if !ok || tcpAddr.Port <= 0 {
+		return 0, "", "", ""
+	}
+	pid, procName, exePath = e.cfg.ProcessLookup(tcpAddr.Port)
+	if exePath != "" {
+		procKey = strings.ToLower(exePath)
+	} else if procName != "" {
+		procKey = strings.ToLower(procName)
+	}
+	return pid, procName, exePath, procKey
+}
+
 func (e *Engine) handleClient(clientConn net.Conn) {
 	defer clientConn.Close()
+
+	pid, procName, exePath, procKey := e.lookupClientProcess(clientConn)
 
 	reader := bufio.NewReaderSize(clientConn, 32768)
 	req, err := http.ReadRequest(reader)
@@ -320,7 +508,7 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 	}
 
 	if req.Method != http.MethodConnect {
-		e.handlePlainHTTP(clientConn, req)
+		e.handlePlainHTTP(clientConn, req, pid, procName, exePath, procKey)
 		return
 	}
 
@@ -344,23 +532,15 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 		domain = hostOnly
 	}
 
-	cacheKey := domain
-	if net.ParseIP(hostOnly) != nil && domain != hostOnly {
-		cacheKey = hostOnly + "|" + domain
-	}
-
-	targetConn, serverHello, usedTier, err := e.connectWithEscalation(req.Host, hostOnly, domain, cacheKey, clientHello)
+	desiredMode, ruleSource := e.resolveMode(hostOnly, domain, pid, procName, exePath)
+	targetConn, serverHello, usedMode, err := e.dialByMode(desiredMode, req.Host, clientHello)
 	if err != nil {
-		e.addLog(domain, "FAIL", false, err.Error())
+		e.addLog(domain, "FAIL", false, err.Error(), pid, procName, procKey, ruleSource)
 		return
 	}
 	defer targetConn.Close()
 
-	label := tierLabel(usedTier)
-	if e.cfg.WinwsActive && usedTier == cache.TierDirect && matchesSuffix(domain, winwsHandledSuffixes) {
-		label = "Tier 2"
-	}
-	e.addLog(domain, label, true, "")
+	e.addLog(domain, modeLabel(usedMode), true, "", pid, procName, procKey, ruleSource)
 
 	if len(serverHello) > 0 {
 		if _, err := clientConn.Write(serverHello); err != nil {
@@ -374,18 +554,16 @@ func (e *Engine) handleClient(clientConn net.Conn) {
 	<-done
 }
 
-func tierLabel(t cache.Tier) string {
-	switch t {
-	case cache.TierDirect:
+func modeLabel(mode string) string {
+	switch mode {
+	case ModeDirect:
 		return "Tier 0"
-	case cache.TierDPI:
-		return "Tier 1"
-	case cache.TierWorker:
+	case ModeZapret:
+		return "Tier 2"
+	case ModeTunnel:
 		return "Tier 3"
-	case cache.TierVless:
-		return "Tier 4"
 	default:
-		return "Tier ?"
+		return "Tier 0"
 	}
 }
 
@@ -431,7 +609,11 @@ func matchesSuffix(domain string, list []string) bool {
 	return false
 }
 
-func isDomesticDomain(domain string) bool {
+func isLocalOrDomestic(hostOnly, domain string) bool {
+	if hostOnly == "localhost" || hostOnly == "127.0.0.1" || hostOnly == "::1" ||
+		strings.HasPrefix(hostOnly, "192.168.") || strings.HasPrefix(hostOnly, "10.") || strings.HasPrefix(hostOnly, "127.") {
+		return true
+	}
 	d := strings.ToLower(domain)
 	return strings.HasSuffix(d, ".ru") ||
 		strings.HasSuffix(d, ".xn--p1ai") ||
@@ -440,28 +622,8 @@ func isDomesticDomain(domain string) bool {
 		d == "yandex.net" || strings.HasSuffix(d, ".yandex.net")
 }
 
-func (e *Engine) isTier1Domain(domain string) bool {
-	if len(e.cfg.Tier1Domains) > 0 {
-		return matchesSuffix(domain, e.cfg.Tier1Domains)
-	}
-	return matchesSuffix(domain, defaultTier1Suffixes)
-}
-
-func (e *Engine) isGeoBlockedDomain(domain string) bool {
-	if matchesSuffix(domain, forceGeoBlockedSuffixes) {
-		return true
-	}
-	if len(e.cfg.Tier4Domains) > 0 && matchesSuffix(domain, e.cfg.Tier4Domains) {
-		return true
-	}
-	if e.cfg.Tier4AllGeo && !isDomesticDomain(domain) {
-		return true
-	}
-	return false
-}
-
-func needsVlessFirst(hostOnly string) bool {
-	for _, p := range forceVlessFirstIPPrefixes {
+func needsTunnelIP(hostOnly string) bool {
+	for _, p := range forceTunnelIPPrefixes {
 		if strings.HasPrefix(hostOnly, p) {
 			return true
 		}
@@ -469,12 +631,87 @@ func needsVlessFirst(hostOnly string) bool {
 	return false
 }
 
-func (e *Engine) hasWorker() bool {
-	return e.cfg.WorkerDial != nil || e.cfg.WorkerProxy != ""
+func (e *Engine) matchDomainRuleLocked(domain string) (string, bool) {
+	d := strings.ToLower(strings.TrimSpace(domain))
+	if d == "" {
+		return ModeAuto, false
+	}
+	bestLen := -1
+	bestMode := ModeAuto
+	for ruleDomain, mode := range e.domainRules {
+		if d == ruleDomain || strings.HasSuffix(d, "."+ruleDomain) {
+			if len(ruleDomain) > bestLen {
+				bestLen = len(ruleDomain)
+				bestMode = mode
+			}
+		}
+	}
+	return bestMode, bestLen >= 0
 }
 
-func (e *Engine) hasAnyExternalTunnel() bool {
-	return e.hasWorker() || e.cfg.VlessProxy != "" || e.cfg.Tier2Proxy != ""
+func (e *Engine) matchProcessRuleLocked(pid uint32, procName, exePath string) (string, string, bool) {
+	if pid > 0 {
+		pidKey := "pid:" + strconv.FormatUint(uint64(pid), 10)
+		if mode, ok := e.processRules[pidKey]; ok {
+			return mode, "pid", true
+		}
+	}
+	if exePath != "" {
+		if mode, ok := e.processRules[strings.ToLower(exePath)]; ok {
+			return mode, "process", true
+		}
+	}
+	if procName != "" {
+		if mode, ok := e.processRules[strings.ToLower(procName)]; ok {
+			return mode, "process", true
+		}
+	}
+	return ModeAuto, "", false
+}
+
+func (e *Engine) resolveMode(hostOnly, domain string, pid uint32, procName, exePath string) (string, string) {
+	// Служебные домены Cloudflare — всегда напрямую, чтобы не зацикливать шлюз
+	if matchesSuffix(domain, forceDirectSuffixes) {
+		return ModeDirect, "system"
+	}
+
+	e.rulesMu.RLock()
+	defer e.rulesMu.RUnlock()
+
+	// 1. Персональное правило для домена / страницы браузера (наивысший приоритет)
+	if mode, ok := e.matchDomainRuleLocked(domain); ok {
+		return mode, "domain"
+	}
+
+	// 2. Персональное правило для процесса (конкретный PID или путь .exe)
+	if mode, src, ok := e.matchProcessRuleLocked(pid, procName, exePath); ok {
+		return mode, src
+	}
+
+	// 3. Российские и локальные ресурсы — Tier 0 (Прямой выход)
+	if isLocalOrDomestic(hostOnly, domain) {
+		return ModeDirect, "auto"
+	}
+
+	// 4. Ресурсы Zapret (YouTube, Discord и список Tier 2) — Tier 2
+	if matchesSuffix(domain, e.tier2Domains) {
+		return ModeZapret, "auto"
+	}
+
+	// 5. Прямые IP Telegram и зарубежные санкции (Etsy, Gemini и список Tier 3) — Tier 3 (если туннель настроен)
+	if needsTunnelIP(hostOnly) || matchesSuffix(domain, defaultTier3Suffixes) || matchesSuffix(domain, e.tier3Domains) || e.tier3AllGeo {
+		if e.hasTunnel() {
+			return ModeTunnel, "auto"
+		}
+		return ModeDirect, "auto-no-tunnel"
+	}
+
+	// 6. Всё остальное — Tier 0 (Прямой выход)
+	return ModeDirect, "auto"
+}
+
+func (e *Engine) hasWorker() bool {
+	return e.cfg.WorkerDial != nil || e.cfg.WorkerProxy != ""
 }
 
 func (e *Engine) vlessOrFallbackAddr() string {
@@ -484,253 +721,140 @@ func (e *Engine) vlessOrFallbackAddr() string {
 	return e.cfg.Tier2Proxy
 }
 
-func (e *Engine) tryVlessThenWorker(host string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
-	var lastErr error
-	if e.vlessOrFallbackAddr() != "" {
-		conn, resp, err := e.tryTier(cache.TierVless, host, clientHello)
+func (e *Engine) hasTunnel() bool {
+	return e.vlessOrFallbackAddr() != "" || e.hasWorker()
+}
+
+func (e *Engine) dialByMode(mode, host string, clientHello []byte) (net.Conn, []byte, string, error) {
+	expectTLS := len(clientHello) > 0 && clientHello[0] == 0x16
+
+	switch mode {
+	case ModeTunnel:
+		if !e.hasTunnel() {
+			return nil, nil, ModeTunnel, errors.New("Tier 3 (Туннель) не настроен — укажите ссылку VLESS в настройках")
+		}
+		conn, resp, err := e.dialTunnel(host, clientHello, expectTLS)
+		if err != nil {
+			return nil, nil, ModeTunnel, err
+		}
+		return conn, resp, ModeTunnel, nil
+
+	case ModeZapret:
+		e.rulesMu.RLock()
+		winwsOn := e.winwsActive
+		e.rulesMu.RUnlock()
+
+		// При активном winws отправляем ClientHello целым — пакеты обработает драйвер WinDivert (Zapret)
+		if winwsOn {
+			conn, resp, err := e.dialDirect(host, clientHello, expectTLS, 3500*time.Millisecond)
+			if err == nil {
+				return conn, resp, ModeZapret, nil
+			}
+			// Если Zapret не пробил и настроен Tier 3 — автоматический резерв в туннель
+			if e.hasTunnel() {
+				if c3, r3, err3 := e.dialTunnel(host, clientHello, expectTLS); err3 == nil {
+					return c3, r3, ModeTunnel, nil
+				}
+			}
+			return nil, nil, ModeZapret, fmt.Errorf("Tier 2 (Zapret): %v", err)
+		}
+
+		// Если winws отключён — пробуем лёгкий локальный TLS/TCP-разрез
+		conn, resp, err := e.dialFallbackDPI(host, clientHello, expectTLS)
 		if err == nil {
-			return conn, resp, cache.TierVless, nil
+			return conn, resp, ModeZapret, nil
+		}
+		if e.hasTunnel() {
+			if c3, r3, err3 := e.dialTunnel(host, clientHello, expectTLS); err3 == nil {
+				return c3, r3, ModeTunnel, nil
+			}
+		}
+		return nil, nil, ModeZapret, fmt.Errorf("Tier 2 выключен (winws не запущен): %v", err)
+
+	default:
+		// Tier 0: прямой выход
+		conn, resp, err := e.dialDirect(host, clientHello, expectTLS, 3000*time.Millisecond)
+		if err == nil {
+			return conn, resp, ModeDirect, nil
+		}
+		return nil, nil, ModeDirect, err
+	}
+}
+
+func (e *Engine) dialDirect(host string, clientHello []byte, expectTLS bool, timeout time.Duration) (net.Conn, []byte, error) {
+	conn, err := net.DialTimeout("tcp", host, timeout)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
+	}
+	if _, err := conn.Write(clientHello); err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
+	return readServerHello(conn, timeout, expectTLS)
+}
+
+func (e *Engine) dialFallbackDPI(host string, clientHello []byte, expectTLS bool) (net.Conn, []byte, error) {
+	strategies := []func(net.Conn, []byte) error{
+		dpi.WriteTLSRecordSplit2,
+		dpi.WriteTCPSplitSNI,
+		dpi.WriteTLSRecordSplitSNI,
+		dpi.WriteSimpleSplitTLS,
+	}
+	var lastErr error
+	for _, strat := range strategies {
+		conn, err := net.DialTimeout("tcp", host, 1500*time.Millisecond)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
+		}
+		if werr := strat(conn, clientHello); werr != nil {
+			conn.Close()
+			lastErr = werr
+			continue
+		}
+		c, resp, rerr := readServerHello(conn, 1500*time.Millisecond, expectTLS)
+		if rerr == nil {
+			return c, resp, nil
+		}
+		lastErr = rerr
+	}
+	if lastErr == nil {
+		lastErr = errors.New("локальный DPI не прошёл")
+	}
+	return nil, nil, lastErr
+}
+
+func (e *Engine) dialTunnel(host string, clientHello []byte, expectTLS bool) (net.Conn, []byte, error) {
+	var lastErr error
+	if addr := e.vlessOrFallbackAddr(); addr != "" {
+		conn, resp, err := dialViaHTTPProxy(addr, host, clientHello, expectTLS)
+		if err == nil {
+			return conn, resp, nil
 		}
 		lastErr = err
 	}
-	if e.hasWorker() {
-		conn, resp, err := e.tryTier(cache.TierWorker, host, clientHello)
+	if e.cfg.WorkerDial != nil {
+		conn, err := e.cfg.WorkerDial(host)
 		if err == nil {
-			return conn, resp, cache.TierWorker, nil
+			if _, werr := conn.Write(clientHello); werr != nil {
+				conn.Close()
+				lastErr = werr
+			} else {
+				return readServerHello(conn, 6000*time.Millisecond, expectTLS)
+			}
+		} else {
+			lastErr = err
+		}
+	} else if e.cfg.WorkerProxy != "" {
+		conn, resp, err := dialViaHTTPProxy(e.cfg.WorkerProxy, host, clientHello, expectTLS)
+		if err == nil {
+			return conn, resp, nil
 		}
 		lastErr = err
 	}
 	if lastErr == nil {
-		lastErr = errors.New("требуется ссылка VLESS Reality (Tier 4)")
+		lastErr = errors.New("туннель Tier 3 не настроен")
 	}
-	return nil, nil, cache.TierVless, lastErr
-}
-
-func (e *Engine) cacheGet(key string) (cache.Tier, bool) {
-	e.cacheMu.RLock()
-	defer e.cacheMu.RUnlock()
-	return e.cache.Get(key)
-}
-
-func (e *Engine) cacheSet(key string, tier cache.Tier) {
-	e.cacheMu.RLock()
-	defer e.cacheMu.RUnlock()
-	e.cache.Set(key, tier)
-}
-
-func (e *Engine) isDeadIP(host string) bool {
-	e.deadIPMu.RLock()
-	until, ok := e.deadIP[host]
-	e.deadIPMu.RUnlock()
-	return ok && time.Now().Before(until)
-}
-
-func (e *Engine) markDeadIP(host string) {
-	e.deadIPMu.Lock()
-	e.deadIP[host] = time.Now().Add(20 * time.Second)
-	e.deadIPMu.Unlock()
-}
-
-func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
-	// 1. Служебные домены Cloudflare — всегда напрямую (или через Tier 4 VLESS)
-	if matchesSuffix(domain, forceDirectSuffixes) {
-		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
-			return conn, resp, cache.TierDirect, nil
-		}
-		if e.vlessOrFallbackAddr() != "" {
-			if conn, resp, err := e.tryTier(cache.TierVless, host, clientHello); err == nil {
-				return conn, resp, cache.TierVless, nil
-			}
-		}
-		return nil, nil, cache.TierDirect, errors.New("ошибка прямого доступа к Cloudflare")
-	}
-
-	// 2. Tier 1 (RuTracker и домены списка Tier 1) — 5 стратегий TLS/TCP-разреза, резерв Tier 4 VLESS
-	if e.isTier1Domain(domain) {
-		if e.isDeadIP(host) && e.vlessOrFallbackAddr() == "" {
-			return nil, nil, cache.TierDPI, errors.New("IP-блок (TCP таймаут) — требуется Tier 4 (VLESS)")
-		}
-
-		conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello)
-		if err == nil {
-			return conn, resp, cache.TierDPI, nil
-		}
-		if e.vlessOrFallbackAddr() != "" {
-			if c4, r4, err4 := e.tryTier(cache.TierVless, host, clientHello); err4 == nil {
-				return c4, r4, cache.TierVless, nil
-			}
-		}
-		if errors.Is(err, errDialFailed) {
-			e.markDeadIP(host)
-			return nil, nil, cache.TierDPI, errors.New("IP-блок (TCP таймаут) — требуется Tier 4 (VLESS)")
-		}
-		return nil, nil, cache.TierDPI, fmt.Errorf("Tier 1 DPI-сброс (%v) — нужен Tier 4 (VLESS)", err)
-	}
-
-	// 3. Tier 2 (YouTube, Discord) — если запрос пришёл в прокси, не пускаем его в VLESS, пока работает winws
-	if matchesSuffix(domain, winwsHandledSuffixes) {
-		if e.cfg.WinwsActive {
-			if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
-				return conn, resp, cache.TierDirect, nil
-			}
-		} else {
-			if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
-				return conn, resp, cache.TierDPI, nil
-			}
-		}
-		if e.vlessOrFallbackAddr() != "" {
-			if conn, resp, err := e.tryTier(cache.TierVless, host, clientHello); err == nil {
-				return conn, resp, cache.TierVless, nil
-			}
-		}
-		return nil, nil, cache.TierDPI, errors.New("проверьте Tier 2 (winws) или подключите Tier 4 (VLESS)")
-	}
-
-	// 4. Прямые IP Telegram — требуют Tier 4 (VLESS)
-	if needsVlessFirst(hostOnly) {
-		if e.hasAnyExternalTunnel() {
-			return e.tryVlessThenWorker(host, clientHello)
-		}
-		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 4)")
-	}
-
-	// 5. Зарубежные геоблоки и санкции (Etsy, Gemini, Spotify, ChatGPT, WhatsApp и ваш список Tier 4)
-	if e.isGeoBlockedDomain(domain) {
-		if e.hasAnyExternalTunnel() {
-			conn, resp, tier, err := e.tryVlessThenWorker(host, clientHello)
-			if err == nil {
-				return conn, resp, tier, nil
-			}
-		}
-		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
-			return conn, resp, cache.TierDirect, nil
-		}
-		return nil, nil, cache.TierVless, errors.New("требуется VLESS (Tier 4)")
-	}
-
-	// 6. Кэш маршрутов
-	if tier, ok := e.cacheGet(cacheKey); ok {
-		conn, resp, err := e.tryTier(tier, host, clientHello)
-		if err == nil {
-			return conn, resp, tier, nil
-		}
-	}
-
-	// 7. Автоэскалация: Tier 0 -> Tier 1 (desync.go) -> Tier 4 / Tier 3
-	conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello)
-	if err == nil {
-		e.cacheSet(cacheKey, cache.TierDirect)
-		return conn, resp, cache.TierDirect, nil
-	}
-
-	if !errors.Is(err, errDialFailed) {
-		if conn, resp, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
-			e.cacheSet(cacheKey, cache.TierDPI)
-			return conn, resp, cache.TierDPI, nil
-		}
-	}
-
-	if e.hasAnyExternalTunnel() {
-		conn, resp, tier, err2 := e.tryVlessThenWorker(host, clientHello)
-		if err2 == nil {
-			e.cacheSet(cacheKey, tier)
-			return conn, resp, tier, nil
-		}
-		return nil, nil, tier, err2
-	}
-
-	return nil, nil, cache.TierDirect, err
-}
-
-func (e *Engine) tryTier(tier cache.Tier, host string, clientHello []byte) (net.Conn, []byte, error) {
-	expectTLS := len(clientHello) > 0 && clientHello[0] == 0x16
-
-	switch tier {
-	case cache.TierDirect:
-		conn, err := net.DialTimeout("tcp", host, 3000*time.Millisecond)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
-		}
-		if _, err := conn.Write(clientHello); err != nil {
-			conn.Close()
-			return nil, nil, err
-		}
-		return readServerHello(conn, 3000*time.Millisecond, expectTLS)
-
-	case cache.TierDPI:
-		strategies := []func(net.Conn, []byte) error{
-			dpi.WriteTLSRecordSplit2,
-			dpi.WriteTCPSplitSNI,
-			dpi.WriteTCPSplitMulti,
-			dpi.WriteTLSRecordSplitSNI,
-			dpi.WriteSimpleSplitTLS,
-		}
-
-		order := make([]int, 0, len(strategies))
-		e.dpiPrefMu.RLock()
-		pref, hasPref := e.dpiPref[host]
-		e.dpiPrefMu.RUnlock()
-
-		if hasPref && pref >= 0 && pref < len(strategies) {
-			order = append(order, pref)
-		}
-		for i := range strategies {
-			if hasPref && i == pref {
-				continue
-			}
-			order = append(order, i)
-		}
-
-		var lastErr error
-		for _, idx := range order {
-			conn, err := net.DialTimeout("tcp", host, 1500*time.Millisecond)
-			if err != nil {
-				return nil, nil, fmt.Errorf("%w: %v", errDialFailed, err)
-			}
-			if werr := strategies[idx](conn, clientHello); werr != nil {
-				conn.Close()
-				lastErr = werr
-				continue
-			}
-			c, resp, rerr := readServerHello(conn, 1200*time.Millisecond, expectTLS)
-			if rerr == nil {
-				e.dpiPrefMu.Lock()
-				e.dpiPref[host] = idx
-				e.dpiPrefMu.Unlock()
-				return c, resp, nil
-			}
-			lastErr = rerr
-		}
-		if lastErr == nil {
-			lastErr = errors.New("all Tier 1 strategies failed")
-		}
-		return nil, nil, lastErr
-
-	case cache.TierWorker:
-		if e.cfg.WorkerDial != nil {
-			conn, err := e.cfg.WorkerDial(host)
-			if err != nil {
-				return nil, nil, err
-			}
-			if _, err := conn.Write(clientHello); err != nil {
-				conn.Close()
-				return nil, nil, err
-			}
-			return readServerHello(conn, 6000*time.Millisecond, expectTLS)
-		}
-		if e.cfg.WorkerProxy == "" {
-			return nil, nil, errors.New("worker не настроен")
-		}
-		return dialViaHTTPProxy(e.cfg.WorkerProxy, host, clientHello, expectTLS)
-
-	case cache.TierVless:
-		addr := e.vlessOrFallbackAddr()
-		if addr == "" {
-			return nil, nil, errors.New("vless не настроен")
-		}
-		return dialViaHTTPProxy(addr, host, clientHello, expectTLS)
-	}
-	return nil, nil, errors.New("unknown tier")
+	return nil, nil, lastErr
 }
 
 func dialViaHTTPProxy(proxyRaw, host string, clientHello []byte, expectTLS bool) (net.Conn, []byte, error) {
@@ -762,7 +886,7 @@ func dialViaHTTPProxy(proxyRaw, host string, clientHello []byte, expectTLS bool)
 	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
 	if err != nil || resp.StatusCode != 200 {
 		conn.Close()
-		return nil, nil, errors.New("шлюз Tier 3/4 отклонил соединение")
+		return nil, nil, errors.New("шлюз Tier 3 отклонил соединение")
 	}
 	if _, err := conn.Write(clientHello); err != nil {
 		conn.Close()
@@ -797,16 +921,48 @@ func readServerHello(conn net.Conn, timeout time.Duration, expectTLS bool) (net.
 	return conn, buf[:n], nil
 }
 
-func (e *Engine) handlePlainHTTP(clientConn net.Conn, req *http.Request) {
+func (e *Engine) handlePlainHTTP(clientConn net.Conn, req *http.Request, pid uint32, procName, exePath, procKey string) {
 	host := req.Host
 	if !strings.Contains(host, ":") {
 		host += ":80"
 	}
-	targetConn, err := net.DialTimeout("tcp", host, 3*time.Second)
+	hostOnly, _, err := net.SplitHostPort(host)
 	if err != nil {
+		hostOnly = host
+	}
+
+	desiredMode, ruleSource := e.resolveMode(hostOnly, hostOnly, pid, procName, exePath)
+
+	var targetConn net.Conn
+	usedMode := desiredMode
+	if desiredMode == ModeTunnel && e.vlessOrFallbackAddr() != "" {
+		proxyAddr := e.vlessOrFallbackAddr()
+		if strings.HasPrefix(proxyAddr, "http://") {
+			if u, perr := url.Parse(proxyAddr); perr == nil && u.Host != "" {
+				proxyAddr = u.Host
+			}
+		}
+		targetConn, err = net.DialTimeout("tcp", proxyAddr, 3500*time.Millisecond)
+		if err == nil {
+			defer targetConn.Close()
+			e.addLog(hostOnly, modeLabel(ModeTunnel), true, "HTTP", pid, procName, procKey, ruleSource)
+			_ = req.WriteProxy(targetConn)
+			_, _ = io.Copy(clientConn, targetConn)
+			return
+		}
+	}
+
+	targetConn, err = net.DialTimeout("tcp", host, 3*time.Second)
+	if err != nil {
+		e.addLog(hostOnly, "FAIL", false, err.Error(), pid, procName, procKey, ruleSource)
 		return
 	}
 	defer targetConn.Close()
+
+	if usedMode == ModeTunnel {
+		usedMode = ModeDirect
+	}
+	e.addLog(hostOnly, modeLabel(usedMode), true, "HTTP", pid, procName, procKey, ruleSource)
 	_ = req.Write(targetConn)
 	_, _ = io.Copy(clientConn, targetConn)
 }
