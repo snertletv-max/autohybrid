@@ -9,13 +9,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,7 +28,7 @@ import (
 //go:embed ui.html
 var uiHTML []byte
 
-var Version = "0.3.0"
+var Version = "0.4.0"
 
 const uiAddr = "127.0.0.1:18490"
 const xrayLogFile = "xray.log"
@@ -36,103 +36,29 @@ const strategiesFile = "strategies.json"
 
 const DefaultPublicWorkerURL = ""
 
-var pacWinwsDomains = []string{
-	"youtube.com",
-	"youtu.be",
-	"ytimg.com",
-	"ggpht.com",
-	"googlevideo.com",
-	"youtube-nocookie.com",
-	"youtubei.googleapis.com",
-	"jnn-pa.googleapis.com",
-	"wide-youtube.l.google.com",
-	"discord.com",
-	"discord.gg",
-	"discordapp.com",
-	"discordapp.net",
-	"discord.media",
-	"discord.co",
-	"discord.new",
-	"discord.gift",
-	"discord.gifts",
-	"discordstatus.com",
-	"dis.gd",
-	"discord-attachments-uploads-prd.storage.googleapis.com",
-}
-
-var pacGeoDomains = []string{
-	"etsy.com",
-	"etsystatic.com",
-	"gemini.google.com",
-	"generativelanguage.googleapis.com",
-	"aistudio.google.com",
-	"proactivebackend-pa.googleapis.com",
-	"alkalimakersuite-pa.clients6.google.com",
-	"google.com",
-	"googleapis.com",
-	"gstatic.com",
-	"googleusercontent.com",
-	"whatsapp.com",
-	"whatsapp.net",
-	"wa.me",
-	"telegram.org",
-	"t.me",
-	"tdesktop.com",
-	"spotify.com",
-	"scdn.co",
-	"openai.com",
-	"chatgpt.com",
-	"anthropic.com",
-	"claude.ai",
-	"instagram.com",
-	"cdninstagram.com",
-	"fbcdn.net",
-	"canva.com",
-	"notion.so",
-	"figma.com",
-	"patreon.com",
-	"linkedin.com",
-	"medium.com",
-	"intel.com",
-	"nvidia.com",
-	"dell.com",
-	"nike.com",
-	"ikea.com",
-	"booking.com",
-	"airbnb.com",
-	"coursera.org",
-	"udemy.com",
-}
-
-var pacTelegramIPPrefixes = []string{
-	"149.154.",
-	"91.108.",
-	"91.105.192.",
-	"185.76.151.",
-	"194.221.250.",
-}
-
 type AppConfig struct {
-	ListenAddr         string    `json:"listen_addr"`
-	AutoPort           bool      `json:"auto_port"`
-	AutoSystemProxy    bool      `json:"auto_system_proxy"`
-	Tier1CustomDomains []string  `json:"tier1_custom_domains"`
-	Tier4CustomDomains []string  `json:"tier4_custom_domains"`
-	Tier4AllGeo        bool      `json:"tier4_all_geo"`
-	WinwsEnabled       bool      `json:"winws_enabled"`
-	WinwsStrategyID    string    `json:"winws_strategy_id"`
-	CompositeStrategy  *Strategy `json:"composite_strategy,omitempty"`
-	UpdateURL          string    `json:"update_url"`
-	AutoCheckUpdates   bool      `json:"auto_check_updates"`
-	WorkerMode         string    `json:"worker_mode"`
-	CustomWorkerURL    string    `json:"custom_worker_url"`
-	WorkerUUID         string    `json:"worker_uuid"`
-	WorkerPath         string    `json:"worker_path"`
-	WorkerIP           string    `json:"worker_ip"`
-	WorkerFrag         bool      `json:"worker_frag"`
-	VlessLink          string    `json:"vless_link"`
-	Tier2Proxy         string    `json:"tier2_proxy"`
-	CacheFile          string    `json:"cache_file"`
+	ListenAddr         string            `json:"listen_addr"`
+	AutoPort           bool              `json:"auto_port"`
+	AutoSystemProxy    bool              `json:"auto_system_proxy"`
+	Tier2CustomDomains []string          `json:"tier2_custom_domains"`
+	Tier3CustomDomains []string          `json:"tier3_custom_domains"`
+	Tier3AllGeo        bool              `json:"tier3_all_geo"`
+	DomainRules        map[string]string `json:"domain_rules"`
+	ProcessRules       map[string]string `json:"process_rules"`
+	WinwsEnabled       bool              `json:"winws_enabled"`
+	WinwsStrategyID    string            `json:"winws_strategy_id"`
+	CompositeStrategy  *Strategy         `json:"composite_strategy,omitempty"`
+	UpdateURL          string            `json:"update_url"`
+	AutoCheckUpdates   bool              `json:"auto_check_updates"`
+	WorkerMode         string            `json:"worker_mode"`
+	CustomWorkerURL    string            `json:"custom_worker_url"`
+	WorkerUUID         string            `json:"worker_uuid"`
+	WorkerPath         string            `json:"worker_path"`
+	WorkerIP           string            `json:"worker_ip"`
+	WorkerFrag         bool              `json:"worker_frag"`
+	VlessLink          string            `json:"vless_link"`
+	Tier2Proxy         string            `json:"tier2_proxy"`
+	CacheFile          string            `json:"cache_file"`
 }
 
 type App struct {
@@ -185,20 +111,30 @@ func cleanDomainList(raw []string) []string {
 	seen := make(map[string]bool)
 	out := make([]string, 0, len(raw))
 	for _, item := range raw {
-		d := strings.ToLower(strings.TrimSpace(item))
-		d = strings.TrimPrefix(d, "https://")
-		d = strings.TrimPrefix(d, "http://")
-		if idx := strings.Index(d, "/"); idx != -1 {
-			d = d[:idx]
-		}
-		if idx := strings.Index(d, ":"); idx != -1 {
-			d = d[:idx]
-		}
-		d = strings.TrimPrefix(d, "*.")
-		d = strings.TrimPrefix(d, ".")
+		d := engine.NormalizeDomain(item)
 		if d != "" && !seen[d] {
 			seen[d] = true
 			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func cleanRuleMap(raw map[string]string, isDomain bool) map[string]string {
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		var nk string
+		if isDomain {
+			nk = engine.NormalizeDomain(k)
+		} else {
+			nk = strings.ToLower(strings.TrimSpace(k))
+		}
+		nm := engine.NormalizeMode(v)
+		if nk != "" && nm != engine.ModeAuto {
+			if !isDomain && strings.HasPrefix(nk, "pid:") {
+				continue
+			}
+			out[nk] = nm
 		}
 	}
 	return out
@@ -214,9 +150,11 @@ func defaultConfig() AppConfig {
 		ListenAddr:         "127.0.0.1:10808",
 		AutoPort:           true,
 		AutoSystemProxy:    true,
-		Tier1CustomDomains: []string{},
-		Tier4CustomDomains: []string{},
-		Tier4AllGeo:        false,
+		Tier2CustomDomains: []string{},
+		Tier3CustomDomains: []string{},
+		Tier3AllGeo:        false,
+		DomainRules:        map[string]string{},
+		ProcessRules:       map[string]string{},
 		WinwsEnabled:       true,
 		WinwsStrategyID:    firstID,
 		UpdateURL:          DefaultUpdateManifestURL,
@@ -241,8 +179,26 @@ func newApp(cfgPath string) *App {
 		cfg.WorkerUUID = ""
 		cfg.WorkerPath = ""
 		_ = json.Unmarshal(data, &cfg)
-		cfg.Tier1CustomDomains = cleanDomainList(cfg.Tier1CustomDomains)
-		cfg.Tier4CustomDomains = cleanDomainList(cfg.Tier4CustomDomains)
+
+		// Миграция старых полей Tier 4 -> Tier 3, если остались в config.json
+		var legacy struct {
+			Tier4CustomDomains []string `json:"tier4_custom_domains"`
+			Tier4AllGeo        bool     `json:"tier4_all_geo"`
+		}
+		if json.Unmarshal(data, &legacy) == nil {
+			if len(cfg.Tier3CustomDomains) == 0 && len(legacy.Tier4CustomDomains) > 0 {
+				cfg.Tier3CustomDomains = legacy.Tier4CustomDomains
+			}
+			if !cfg.Tier3AllGeo && legacy.Tier4AllGeo {
+				cfg.Tier3AllGeo = true
+			}
+		}
+
+		cfg.Tier2CustomDomains = cleanDomainList(cfg.Tier2CustomDomains)
+		cfg.Tier3CustomDomains = cleanDomainList(cfg.Tier3CustomDomains)
+		cfg.DomainRules = cleanRuleMap(cfg.DomainRules, true)
+		cfg.ProcessRules = cleanRuleMap(cfg.ProcessRules, false)
+
 		if cfg.WinwsStrategyID == "" && len(pack.Strategies) > 0 {
 			cfg.WinwsStrategyID = pack.Strategies[0].ID
 		}
@@ -269,11 +225,39 @@ func (a *App) saveConfigLocked() {
 	}
 }
 
-func (a *App) allTier1DomainsLocked() []string {
-	merged := make([]string, 0, len(a.pack.Tier1Domains)+len(a.cfg.Tier1CustomDomains))
-	merged = append(merged, a.pack.Tier1Domains...)
-	merged = append(merged, a.cfg.Tier1CustomDomains...)
+func (a *App) baseTier2DomainsLocked() []string {
+	merged := make([]string, 0, len(engine.DefaultTier2Domains())+len(a.cfg.Tier2CustomDomains))
+	merged = append(merged, engine.DefaultTier2Domains()...)
+	merged = append(merged, a.cfg.Tier2CustomDomains...)
 	return cleanDomainList(merged)
+}
+
+func (a *App) activeTier2DomainsLocked() []string {
+	base := a.baseTier2DomainsLocked()
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(base)+len(a.cfg.DomainRules))
+
+	add := func(d string) {
+		nd := engine.NormalizeDomain(d)
+		if nd == "" || seen[nd] {
+			return
+		}
+		if mode, ok := a.cfg.DomainRules[nd]; ok && mode != engine.ModeZapret {
+			return
+		}
+		seen[nd] = true
+		out = append(out, nd)
+	}
+
+	for _, d := range base {
+		add(d)
+	}
+	for d, mode := range a.cfg.DomainRules {
+		if mode == engine.ModeZapret {
+			add(d)
+		}
+	}
+	return out
 }
 
 func (a *App) allStrategiesLocked() []Strategy {
@@ -348,10 +332,6 @@ func (a *App) activeWorkerURL(cfg AppConfig) string {
 func (a *App) buildPACScript() string {
 	a.mu.Lock()
 	eng := a.eng
-	tun := a.tun
-	cfg := a.cfg
-	tier1 := a.allTier1DomainsLocked()
-	tier4Custom := append([]string(nil), cfg.Tier4CustomDomains...)
 	a.mu.Unlock()
 
 	if eng == nil || !eng.IsRunning() || eng.ActualAddr() == "" {
@@ -359,27 +339,6 @@ func (a *App) buildPACScript() string {
 	}
 
 	proxyAddr := eng.ActualAddr()
-	hasExternal := (tun != nil && (tun.HasWorker() || tun.VlessProxyAddr() != "")) || strings.TrimSpace(cfg.Tier2Proxy) != ""
-
-	wRun, _, _, _, _, _ := a.winws.Status()
-	tier2 := []string{}
-	if wRun {
-		tier2 = pacWinwsDomains
-	}
-
-	geo := []string{}
-	prefixes := []string{}
-	if hasExternal {
-		geo = cleanDomainList(append(append([]string(nil), pacGeoDomains...), tier4Custom...))
-		prefixes = pacTelegramIPPrefixes
-	}
-	allGeoRoute := hasExternal && cfg.Tier4AllGeo
-
-	tier1JSON, _ := json.Marshal(tier1)
-	tier2JSON, _ := json.Marshal(tier2)
-	prefixesJSON, _ := json.Marshal(prefixes)
-	geoJSON, _ := json.Marshal(geo)
-
 	return fmt.Sprintf(`function FindProxyForURL(url, host) {
   var h = (host || "").toLowerCase();
   if (!h || isPlainHostName(h) || h === "localhost" || h === "127.0.0.1" || h === "::1") {
@@ -388,46 +347,38 @@ func (a *App) buildPACScript() string {
   if (h.indexOf("192.168.") === 0 || h.indexOf("10.") === 0 || h.indexOf("127.") === 0) {
     return "DIRECT";
   }
-  if (shExpMatch(h, "*.ru") || shExpMatch(h, "*.xn--p1ai") || shExpMatch(h, "*.su") ||
-      h === "vk.com" || dnsDomainIs(h, ".vk.com") ||
-      h === "yandex.net" || dnsDomainIs(h, ".yandex.net") ||
-      h === "workers.dev" || dnsDomainIs(h, ".workers.dev") ||
-      h === "cloudflare.com" || dnsDomainIs(h, ".cloudflare.com")) {
+  if (h === "workers.dev" || dnsDomainIs(h, ".workers.dev")) {
     return "DIRECT";
   }
-  var tier1 = %s;
-  for (var i = 0; i < tier1.length; i++) {
-    var d1 = tier1[i];
-    if (h === d1 || dnsDomainIs(h, "." + d1)) {
-      return "PROXY %s; DIRECT";
-    }
-  }
-  var tier2 = %s;
-  for (var k = 0; k < tier2.length; k++) {
-    var d2 = tier2[k];
-    if (h === d2 || dnsDomainIs(h, "." + d2)) {
-      return "DIRECT";
-    }
-  }
-  var ipPrefixes = %s;
-  for (var j = 0; j < ipPrefixes.length; j++) {
-    if (h.indexOf(ipPrefixes[j]) === 0) {
-      return "PROXY %s; DIRECT";
-    }
-  }
-  if (%t) {
-    return "PROXY %s; DIRECT";
-  }
-  var geo = %s;
-  for (var m = 0; m < geo.length; m++) {
-    var dg = geo[m];
-    if (h === dg || dnsDomainIs(h, "." + dg)) {
-      return "PROXY %s; DIRECT";
-    }
-  }
-  return "DIRECT";
+  return "PROXY %s; DIRECT";
 }
-`, string(tier1JSON), proxyAddr, string(tier2JSON), string(prefixesJSON), proxyAddr, allGeoRoute, proxyAddr, string(geoJSON), proxyAddr)
+`, proxyAddr)
+}
+
+func (a *App) syncWinwsTier2Async() {
+	go func() {
+		a.mu.Lock()
+		eng := a.eng
+		winwsOn := a.cfg.WinwsEnabled
+		var domains []string
+		if eng != nil {
+			domains = eng.GetActiveTier2Domains()
+		} else {
+			domains = a.activeTier2DomainsLocked()
+		}
+		a.mu.Unlock()
+
+		if !winwsOn {
+			return
+		}
+		if err := a.winws.ApplyTier2Domains(domains); err != nil {
+			log.Printf("[Kirill] Ошибка обновления списка Tier 2 в winws: %v", err)
+		}
+		running, _, _, _, _, _ := a.winws.Status()
+		if eng != nil {
+			eng.SetWinwsActive(running)
+		}
+	}()
 }
 
 func (a *App) StartEngine() {
@@ -438,13 +389,16 @@ func (a *App) StartEngine() {
 	}
 	cfg := a.cfg
 	strat := a.findStrategyLocked(cfg.WinwsStrategyID)
-	tier1Domains := a.allTier1DomainsLocked()
-	tier4Domains := cleanDomainList(cfg.Tier4CustomDomains)
+	baseTier2 := a.baseTier2DomainsLocked()
+	activeTier2 := a.activeTier2DomainsLocked()
+	tier3Domains := cleanDomainList(cfg.Tier3CustomDomains)
+	domainRulesCopy := cleanRuleMap(cfg.DomainRules, true)
+	processRulesCopy := cleanRuleMap(cfg.ProcessRules, false)
 	a.mu.Unlock()
 
 	winwsActive := false
 	if cfg.WinwsEnabled && strat.ID != "" {
-		if err := a.winws.Start(strat, tier1Domains); err != nil {
+		if err := a.winws.StartScoped(strat, activeTier2); err != nil {
 			log.Printf("[Kirill] Tier 2 (winws) не запущен: %v", err)
 		} else {
 			winwsActive = true
@@ -461,22 +415,25 @@ func (a *App) StartEngine() {
 	a.tun = tun
 	if tunErr != nil {
 		a.tunErr = tunErr.Error()
-		log.Printf("[Kirill] Ошибка Tier 3/4: %v", tunErr)
+		log.Printf("[Kirill] Ошибка Tier 3: %v", tunErr)
 	} else {
 		a.tunErr = ""
 	}
 
 	engCfg := engine.Config{
-		ListenAddr:   cfg.ListenAddr,
-		AutoPort:     cfg.AutoPort,
-		WinwsActive:  winwsActive,
-		Tier1Domains: tier1Domains,
-		Tier4Domains: tier4Domains,
-		Tier4AllGeo:  cfg.Tier4AllGeo,
-		WorkerProxy:  tun.WorkerProxyAddr(),
-		VlessProxy:   tun.VlessProxyAddr(),
-		Tier2Proxy:   cfg.Tier2Proxy,
-		CachePath:    cfg.CacheFile,
+		ListenAddr:    cfg.ListenAddr,
+		AutoPort:      cfg.AutoPort,
+		WinwsActive:   winwsActive,
+		Tier2Domains:  baseTier2,
+		Tier3Domains:  tier3Domains,
+		Tier3AllGeo:   cfg.Tier3AllGeo,
+		DomainRules:   domainRulesCopy,
+		ProcessRules:  processRulesCopy,
+		ProcessLookup: LookupProcessByLocalPort,
+		WorkerProxy:   tun.WorkerProxyAddr(),
+		VlessProxy:    tun.VlessProxyAddr(),
+		Tier2Proxy:    cfg.Tier2Proxy,
+		CachePath:     cfg.CacheFile,
 		OnReady: func(addr string) {
 			a.mu.Lock()
 			usePAC := a.cfg.AutoSystemProxy
@@ -555,6 +512,19 @@ func readXrayLogTail(maxLines int) string {
 	return strings.Join(lines, "\n")
 }
 
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func main() {
 	uiLn, err := net.Listen("tcp", uiAddr)
 	if err != nil {
@@ -597,8 +567,10 @@ func main() {
 		pacActive := app.pacActive
 		pack := app.pack
 		upd := app.lastUpdate
-		tier1All := app.allTier1DomainsLocked()
 		allStrategies := app.allStrategiesLocked()
+		fallbackTier2 := app.activeTier2DomainsLocked()
+		fallbackDomainRules := cleanRuleMap(cfg.DomainRules, true)
+		fallbackProcRules := cleanRuleMap(cfg.ProcessRules, false)
 		app.mu.Unlock()
 
 		wRun, wID, wName, wErr, isAdmin, wScan := app.winws.Status()
@@ -606,10 +578,16 @@ func main() {
 		running := false
 		addr := ""
 		var logs []engine.LogEntry
+		activeTier2 := fallbackTier2
+		domainRules := fallbackDomainRules
+		processRules := fallbackProcRules
 		if eng != nil {
 			running = eng.IsRunning()
 			addr = eng.ActualAddr()
 			logs = eng.GetLogs()
+			activeTier2 = eng.GetActiveTier2Domains()
+			domainRules = eng.GetDomainRules()
+			processRules = eng.GetProcessRules()
 		}
 
 		workerStatus := "Отключён"
@@ -633,12 +611,24 @@ func main() {
 			vlessStatus = "Ошибка"
 		}
 
+		tunnelActive := vlessActive || workerActive || strings.TrimSpace(cfg.Tier2Proxy) != ""
+		tunnelStatus := "Не задан"
+		if vlessActive {
+			tunnelStatus = "Активен (VLESS)"
+		} else if workerActive {
+			tunnelStatus = "Активен (Worker)"
+		} else if strings.TrimSpace(cfg.Tier2Proxy) != "" {
+			tunnelStatus = "Активен (HTTP)"
+		} else if tun != nil && (tun.VlessError() != "" || tun.WorkerError() != "") {
+			tunnelStatus = "Ошибка"
+		}
+
 		errText := tunErr
 		if tun != nil {
-			if tun.WorkerError() != "" {
+			if tun.VlessError() != "" {
+				errText = "Tier 3 (VLESS): " + tun.VlessError()
+			} else if tun.WorkerError() != "" {
 				errText = "Tier 3 (Worker): " + tun.WorkerError()
-			} else if tun.VlessError() != "" {
-				errText = "Tier 4 (VLESS): " + tun.VlessError()
 			}
 		}
 
@@ -647,7 +637,7 @@ func main() {
 			if wScan {
 				winwsStatus = "Автоподбор..."
 			} else if wRun {
-				winwsStatus = "Активен (WinDivert)"
+				winwsStatus = "Активен (Zapret)"
 			} else if !isAdmin {
 				winwsStatus = "Нужны права админа"
 			} else if wErr != "" {
@@ -655,103 +645,197 @@ func main() {
 			}
 		}
 
-		tier1Status := "Отключён"
-		if running {
-			if pacActive {
-				tier1Status = fmt.Sprintf("Активен (%d сайтов)", len(tier1All))
-			} else {
-				tier1Status = "Без PAC"
-			}
-		}
-
 		resp := map[string]any{
-			"version":              Version,
-			"running":              running,
-			"listen_addr":          addr,
-			"pac_active":           pacActive,
-			"is_admin":             isAdmin,
-			"tier1_status":         tier1Status,
-			"tier1_domains":        tier1All,
-			"tier1_builtin":        pack.Tier1Domains,
-			"tier4_builtin":        pacGeoDomains,
-			"tier4_all_geo":        cfg.Tier4AllGeo,
-			"winws_enabled":        cfg.WinwsEnabled,
-			"winws_running":        wRun,
-			"winws_status":         winwsStatus,
-			"winws_strategy":       wName,
-			"winws_id":             wID,
-			"winws_error":          wErr,
-			"winws_scanning":       wScan,
-			"strat_version":        pack.Version,
-			"strategies":           allStrategies,
-			"worker_status":        workerStatus,
-			"vless_status":         vlessStatus,
-			"tier2_error":          errText,
-			"has_external_tunnels": workerActive || vlessActive || cfg.Tier2Proxy != "",
-			"update_info":          upd,
-			"logs":                 logs,
+			"version":        Version,
+			"running":        running,
+			"listen_addr":    addr,
+			"pac_active":     pacActive,
+			"is_admin":       isAdmin,
+			"winws_enabled":  cfg.WinwsEnabled,
+			"winws_running":  wRun,
+			"winws_status":   winwsStatus,
+			"winws_strategy": wName,
+			"winws_id":       wID,
+			"winws_error":    wErr,
+			"winws_scanning": wScan,
+			"strat_version":  pack.Version,
+			"strategies":     allStrategies,
+			"tier2_domains":  activeTier2,
+			"tier3_builtin":  engine.DefaultTier3Domains(),
+			"tier3_all_geo":  cfg.Tier3AllGeo,
+			"worker_status":  workerStatus,
+			"vless_status":   vlessStatus,
+			"tunnel_status":  tunnelStatus,
+			"tunnel_active":  tunnelActive,
+			"tier3_error":    errText,
+			"domain_rules":   domainRules,
+			"process_rules":  processRules,
+			"update_info":    upd,
+			"logs":           logs,
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 
-	mux.HandleFunc("/api/test-tier1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/processes", func(w http.ResponseWriter, r *http.Request) {
+		tree := GetProcessTree()
+
 		app.mu.Lock()
 		eng := app.eng
+		fallbackRules := cleanRuleMap(app.cfg.ProcessRules, false)
+		app.mu.Unlock()
+
+		rules := fallbackRules
+		if eng != nil {
+			rules = eng.GetProcessRules()
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tree":  tree,
+			"rules": rules,
+		})
+	})
+
+	mux.HandleFunc("/api/rule/domain", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var in struct {
+			Domain  string   `json:"domain"`
+			Domains []string `json:"domains"`
+			Mode    string   `json:"mode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		targets := make([]string, 0, len(in.Domains)+1)
+		if strings.TrimSpace(in.Domain) != "" {
+			targets = append(targets, in.Domain)
+		}
+		targets = append(targets, in.Domains...)
+		targets = cleanDomainList(targets)
+
+		mode := engine.NormalizeMode(in.Mode)
+
+		app.mu.Lock()
+		if app.cfg.DomainRules == nil {
+			app.cfg.DomainRules = map[string]string{}
+		}
+		for _, d := range targets {
+			if mode == engine.ModeAuto {
+				delete(app.cfg.DomainRules, d)
+			} else {
+				app.cfg.DomainRules[d] = mode
+			}
+			if app.eng != nil {
+				app.eng.SetDomainRule(d, mode)
+			}
+		}
+		app.saveConfigLocked()
+		var rules map[string]string
+		if app.eng != nil {
+			rules = app.eng.GetDomainRules()
+		} else {
+			rules = cleanRuleMap(app.cfg.DomainRules, true)
+		}
+		app.mu.Unlock()
+
+		app.syncWinwsTier2Async()
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":           true,
+			"domain_rules": rules,
+		})
+	})
+
+	mux.HandleFunc("/api/rule/process", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var in struct {
+			Key   string   `json:"key"`
+			Keys  []string `json:"keys"`
+			PID   uint32   `json:"pid"`
+			PIDs  []uint32 `json:"pids"`
+			Scope string   `json:"scope"` // "pid" или "app"
+			Mode  string   `json:"mode"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		mode := engine.NormalizeMode(in.Mode)
+
+		app.mu.Lock()
+		if app.cfg.ProcessRules == nil {
+			app.cfg.ProcessRules = map[string]string{}
+		}
+
+		// Правило для конкретных PID (живёт в текущей сессии, позволяет управлять дочерними процессами)
+		if in.Scope == "pid" || (in.PID > 0 && in.Key == "" && len(in.Keys) == 0) {
+			pids := append([]uint32(nil), in.PIDs...)
+			if in.PID > 0 {
+				pids = append(pids, in.PID)
+			}
+			for _, pid := range pids {
+				if pid == 0 {
+					continue
+				}
+				pidKey := "pid:" + strconv.FormatUint(uint64(pid), 10)
+				if app.eng != nil {
+					app.eng.SetProcessRule(pidKey, mode)
+				}
+			}
+		} else {
+			// Правило для приложения / списка приложений (сохраняется в config.json)
+			keys := append([]string(nil), in.Keys...)
+			if strings.TrimSpace(in.Key) != "" {
+				keys = append(keys, in.Key)
+			}
+			for _, rawKey := range keys {
+				nk := strings.ToLower(strings.TrimSpace(rawKey))
+				if nk == "" {
+					continue
+				}
+				if app.eng != nil {
+					app.eng.SetProcessRule(nk, mode)
+				}
+				if !strings.HasPrefix(nk, "pid:") {
+					if mode == engine.ModeAuto {
+						delete(app.cfg.ProcessRules, nk)
+					} else {
+						app.cfg.ProcessRules[nk] = mode
+					}
+				}
+			}
+			// Также применяем к переданным PID, если переключили ветку дерева целиком
+			for _, pid := range in.PIDs {
+				if pid > 0 && app.eng != nil {
+					app.eng.SetProcessRule("pid:"+strconv.FormatUint(uint64(pid), 10), mode)
+				}
+			}
+			app.saveConfigLocked()
+		}
+
+		var rules map[string]string
+		if app.eng != nil {
+			rules = app.eng.GetProcessRules()
+		} else {
+			rules = cleanRuleMap(app.cfg.ProcessRules, false)
+		}
 		app.mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
-		if eng == nil || !eng.IsRunning() || eng.ActualAddr() == "" {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok":     false,
-				"report": "Локальный шлюз Tier 1 не запущен. Нажмите «Подключить» на Главной.",
-			})
-			return
-		}
-
-		proxyURL, _ := url.Parse("http://" + eng.ActualAddr())
-		client := &http.Client{
-			Timeout: 8 * time.Second,
-			Transport: &http.Transport{
-				Proxy:             http.ProxyURL(proxyURL),
-				DisableKeepAlives: true,
-				TLSClientConfig: &tls.Config{
-					MinVersion: tls.VersionTLS12,
-				},
-			},
-		}
-
-		start := time.Now()
-		req, _ := http.NewRequest("GET", "https://rutracker.org/forum/index.php", nil)
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36")
-
-		resp, err := client.Do(req)
-		if err != nil {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok":     false,
-				"report": fmt.Sprintf("Tier 1 -> RuTracker: ОШИБКА (%v)", err),
-			})
-			return
-		}
-		defer resp.Body.Close()
-
-		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 65536))
-		ms := time.Since(start).Milliseconds()
-		if len(data) >= 10240 {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok":     true,
-				"report": fmt.Sprintf("Tier 1 (desync.go) -> RuTracker: УСПЕХ! HTTP %d, получено %d КБ за %d мс", resp.StatusCode, len(data)/1024, ms),
-			})
-			return
-		}
-
-		errDetail := ""
-		if rerr != nil {
-			errDetail = " (" + rerr.Error() + ")"
-		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":     false,
-			"report": fmt.Sprintf("Tier 1 -> RuTracker: получено слишком мало данных (%d байт, HTTP %d)%s", len(data), resp.StatusCode, errDetail),
+			"ok":            true,
+			"process_rules": rules,
 		})
 	})
 
@@ -778,11 +862,10 @@ func main() {
 		}
 		app.mu.Lock()
 		strategies := append([]Strategy(nil), app.pack.Strategies...)
-		tier1Domains := app.allTier1DomainsLocked()
 		wasRunning := app.eng != nil && app.eng.IsRunning()
 		app.mu.Unlock()
 
-		best, report, ok := app.winws.AutoSelect(strategies, tier1Domains)
+		best, report, ok := app.winws.AutoSelect(strategies, nil)
 		if ok && best.ID != "" {
 			app.mu.Lock()
 			app.cfg.WinwsEnabled = true
@@ -828,14 +911,9 @@ func main() {
 			http.Error(w, "нет новых стратегий для установки", http.StatusBadRequest)
 			return
 		}
-		t1 := upd.RemoteTier1Domains
-		if len(t1) == 0 {
-			t1 = app.pack.Tier1Domains
-		}
 		newPack := StrategyPack{
-			Version:      upd.RemoteStratVer,
-			Strategies:   upd.RemoteStrategies,
-			Tier1Domains: cleanDomainList(t1),
+			Version:    upd.RemoteStratVer,
+			Strategies: upd.RemoteStrategies,
 		}
 		if err := saveStrategyPack(strategiesFile, newPack); err != nil {
 			app.mu.Unlock()
@@ -917,7 +995,7 @@ func main() {
 		if workerURL == "" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"ok":     false,
-				"report": "Tier 3 (Worker) отключён или не настроен.",
+				"report": "Cloudflare Worker отключён или не настроен.",
 			})
 			return
 		}
@@ -1032,9 +1110,9 @@ func main() {
 		}
 		if r.Method == http.MethodPost {
 			var in struct {
-				Tier1CustomDomains []string `json:"tier1_custom_domains"`
-				Tier4CustomDomains []string `json:"tier4_custom_domains"`
-				Tier4AllGeo        bool     `json:"tier4_all_geo"`
+				Tier2CustomDomains []string `json:"tier2_custom_domains"`
+				Tier3CustomDomains []string `json:"tier3_custom_domains"`
+				Tier3AllGeo        bool     `json:"tier3_all_geo"`
 				WinwsEnabled       bool     `json:"winws_enabled"`
 				WinwsStrategyID    string   `json:"winws_strategy_id"`
 				UpdateURL          string   `json:"update_url"`
@@ -1056,9 +1134,9 @@ func main() {
 			}
 			app.mu.Lock()
 			wasRunning := app.eng != nil && app.eng.IsRunning()
-			app.cfg.Tier1CustomDomains = cleanDomainList(in.Tier1CustomDomains)
-			app.cfg.Tier4CustomDomains = cleanDomainList(in.Tier4CustomDomains)
-			app.cfg.Tier4AllGeo = in.Tier4AllGeo
+			app.cfg.Tier2CustomDomains = cleanDomainList(in.Tier2CustomDomains)
+			app.cfg.Tier3CustomDomains = cleanDomainList(in.Tier3CustomDomains)
+			app.cfg.Tier3AllGeo = in.Tier3AllGeo
 			app.cfg.WinwsEnabled = in.WinwsEnabled
 			if strings.TrimSpace(in.WinwsStrategyID) != "" {
 				app.cfg.WinwsStrategyID = strings.TrimSpace(in.WinwsStrategyID)
@@ -1113,11 +1191,19 @@ func main() {
 			Domain string `json:"domain"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err == nil {
-			app.mu.Lock()
-			eng := app.eng
-			app.mu.Unlock()
-			if eng != nil {
-				eng.ForceTier2(in.Domain)
+			d := engine.NormalizeDomain(in.Domain)
+			if d != "" {
+				app.mu.Lock()
+				if app.cfg.DomainRules == nil {
+					app.cfg.DomainRules = map[string]string{}
+				}
+				app.cfg.DomainRules[d] = engine.ModeTunnel
+				app.saveConfigLocked()
+				if app.eng != nil {
+					app.eng.SetDomainRule(d, engine.ModeTunnel)
+				}
+				app.mu.Unlock()
+				app.syncWinwsTier2Async()
 			}
 		}
 		w.WriteHeader(http.StatusOK)
@@ -1155,5 +1241,5 @@ func main() {
 		openAppWindow("http://" + uiAddr)
 	}()
 
-	_ = http.Serve(uiLn, mux)
+	_ = http.Serve(uiLn, withCORS(mux))
 }
