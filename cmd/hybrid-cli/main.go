@@ -29,7 +29,6 @@ var Version = "dev"
 const uiAddr = "127.0.0.1:18490"
 const xrayLogFile = "xray.log"
 
-// Если поднимете общий Worker для сборки по умолчанию — впишите его адрес сюда.
 const DefaultPublicWorkerURL = ""
 
 type AppConfig struct {
@@ -41,6 +40,7 @@ type AppConfig struct {
 	WorkerUUID      string `json:"worker_uuid"`
 	WorkerPath      string `json:"worker_path"`
 	WorkerIP        string `json:"worker_ip"`
+	WorkerFrag      bool   `json:"worker_frag"`
 	VlessLink       string `json:"vless_link"`
 	Tier2Proxy      string `json:"tier2_proxy"`
 	CacheFile       string `json:"cache_file"`
@@ -98,6 +98,7 @@ func defaultConfig() AppConfig {
 		WorkerUUID:      generateUUID(),
 		WorkerPath:      generateSecretPath(),
 		WorkerIP:        "",
+		WorkerFrag:      false,
 		VlessLink:       "",
 		Tier2Proxy:      "",
 		CacheFile:       "routes.json",
@@ -161,6 +162,9 @@ func (a *App) activeWorkerURL(cfg AppConfig) string {
 	}
 	if ip := strings.TrimSpace(cfg.WorkerIP); ip != "" && q.Get("ip") == "" {
 		q.Set("ip", ip)
+	}
+	if cfg.WorkerFrag {
+		q.Set("frag", "1")
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -344,7 +348,6 @@ func main() {
 		}
 
 		var lines []string
-		// Шаг 1: прямой HTTPS-запрос к воркеру (без прокси)
 		directURL := strings.TrimSpace(cfg.CustomWorkerURL)
 		if !strings.Contains(directURL, "://") {
 			directURL = "https://" + directURL
@@ -362,10 +365,9 @@ func main() {
 			lines = append(lines, fmt.Sprintf("1) Прямой доступ к workers.dev: OK (HTTP %d)", resp.StatusCode))
 		}
 
-		// Шаг 2: сквозной тест через встроенный Xray Worker -> Google
 		proxyURL, _ := url.Parse("http://" + tun.WorkerProxyAddr())
 		proxyClient := &http.Client{
-			Timeout: 8 * time.Second,
+			Timeout: 10 * time.Second,
 			Transport: &http.Transport{
 				Proxy: http.ProxyURL(proxyURL),
 			},
@@ -375,7 +377,8 @@ func main() {
 		resp, perr := proxyClient.Get("https://www.google.com/generate_204")
 		if perr != nil {
 			lines = append(lines, fmt.Sprintf("2) Туннель через Worker -> Google: ОШИБКА (%v)", perr))
-			if tail := readXrayLogTail(6); tail != "" {
+			time.Sleep(150 * time.Millisecond)
+			if tail := readXrayLogTail(12); tail != "" {
 				lines = append(lines, "--- Лог Xray ---\n"+tail)
 			}
 		} else {
@@ -419,6 +422,7 @@ func main() {
 				WorkerUUID      string `json:"worker_uuid"`
 				WorkerPath      string `json:"worker_path"`
 				WorkerIP        string `json:"worker_ip"`
+				WorkerFrag      bool   `json:"worker_frag"`
 				VlessLink       string `json:"vless_link"`
 				Tier2Proxy      string `json:"tier2_proxy"`
 				AutoSystemProxy bool   `json:"auto_system_proxy"`
@@ -433,6 +437,7 @@ func main() {
 			app.cfg.WorkerMode = in.WorkerMode
 			app.cfg.CustomWorkerURL = in.CustomWorkerURL
 			app.cfg.WorkerIP = strings.TrimSpace(in.WorkerIP)
+			app.cfg.WorkerFrag = in.WorkerFrag
 			if strings.TrimSpace(in.WorkerUUID) != "" {
 				app.cfg.WorkerUUID = strings.TrimSpace(in.WorkerUUID)
 			}
