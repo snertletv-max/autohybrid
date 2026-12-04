@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -27,7 +28,7 @@ import (
 //go:embed ui.html
 var uiHTML []byte
 
-var Version = "0.2.0"
+var Version = "0.3.0"
 
 const uiAddr = "127.0.0.1:18490"
 const xrayLogFile = "xray.log"
@@ -35,36 +36,73 @@ const strategiesFile = "strategies.json"
 
 const DefaultPublicWorkerURL = ""
 
+var pacGeoDomains = []string{
+	"gemini.google.com",
+	"generativelanguage.googleapis.com",
+	"aistudio.google.com",
+	"proactivebackend-pa.googleapis.com",
+	"alkalimakersuite-pa.clients6.google.com",
+	"google.com",
+	"googleapis.com",
+	"gstatic.com",
+	"googleusercontent.com",
+	"whatsapp.com",
+	"whatsapp.net",
+	"wa.me",
+	"telegram.org",
+	"t.me",
+	"tdesktop.com",
+	"spotify.com",
+	"scdn.co",
+	"openai.com",
+	"chatgpt.com",
+	"anthropic.com",
+	"claude.ai",
+	"instagram.com",
+	"cdninstagram.com",
+	"fbcdn.net",
+}
+
+var pacTelegramIPPrefixes = []string{
+	"149.154.",
+	"91.108.",
+	"91.105.192.",
+	"185.76.151.",
+	"194.221.250.",
+}
+
 type AppConfig struct {
-	ListenAddr       string `json:"listen_addr"`
-	AutoPort         bool   `json:"auto_port"`
-	AutoSystemProxy  bool   `json:"auto_system_proxy"`
-	WinwsEnabled     bool   `json:"winws_enabled"`
-	WinwsStrategyID  string `json:"winws_strategy_id"`
-	UpdateURL        string `json:"update_url"`
-	AutoCheckUpdates bool   `json:"auto_check_updates"`
-	WorkerMode       string `json:"worker_mode"`
-	CustomWorkerURL  string `json:"custom_worker_url"`
-	WorkerUUID       string `json:"worker_uuid"`
-	WorkerPath       string `json:"worker_path"`
-	WorkerIP         string `json:"worker_ip"`
-	WorkerFrag       bool   `json:"worker_frag"`
-	VlessLink        string `json:"vless_link"`
-	Tier2Proxy       string `json:"tier2_proxy"`
-	CacheFile        string `json:"cache_file"`
+	ListenAddr         string   `json:"listen_addr"`
+	AutoPort           bool     `json:"auto_port"`
+	AutoSystemProxy    bool     `json:"auto_system_proxy"`
+	Tier1CustomDomains []string `json:"tier1_custom_domains"`
+	WinwsEnabled       bool     `json:"winws_enabled"`
+	WinwsStrategyID    string   `json:"winws_strategy_id"`
+	UpdateURL          string   `json:"update_url"`
+	AutoCheckUpdates   bool     `json:"auto_check_updates"`
+	WorkerMode         string   `json:"worker_mode"`
+	CustomWorkerURL    string   `json:"custom_worker_url"`
+	WorkerUUID         string   `json:"worker_uuid"`
+	WorkerPath         string   `json:"worker_path"`
+	WorkerIP           string   `json:"worker_ip"`
+	WorkerFrag         bool     `json:"worker_frag"`
+	VlessLink          string   `json:"vless_link"`
+	Tier2Proxy         string   `json:"tier2_proxy"`
+	CacheFile          string   `json:"cache_file"`
 }
 
 type App struct {
-	mu           sync.Mutex
-	cfgPath      string
-	cfg          AppConfig
-	pack         StrategyPack
-	winws        *WinwsManager
-	tun          *tunnel.Manager
-	tunErr       string
-	eng          *engine.Engine
-	proxyEnabled bool
-	lastUpdate   *UpdateCheckResult
+	mu         sync.Mutex
+	cfgPath    string
+	cfg        AppConfig
+	pack       StrategyPack
+	winws      *WinwsManager
+	tun        *tunnel.Manager
+	tunErr     string
+	eng        *engine.Engine
+	pacActive  bool
+	pacVersion int
+	lastUpdate *UpdateCheckResult
 }
 
 func generateUUID() string {
@@ -99,6 +137,29 @@ func ensureWorkerCredentials(cfg *AppConfig) bool {
 	return changed
 }
 
+func cleanDomainList(raw []string) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		d := strings.ToLower(strings.TrimSpace(item))
+		d = strings.TrimPrefix(d, "https://")
+		d = strings.TrimPrefix(d, "http://")
+		if idx := strings.Index(d, "/"); idx != -1 {
+			d = d[:idx]
+		}
+		if idx := strings.Index(d, ":"); idx != -1 {
+			d = d[:idx]
+		}
+		d = strings.TrimPrefix(d, "*.")
+		d = strings.TrimPrefix(d, ".")
+		if d != "" && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func defaultConfig() AppConfig {
 	pack := defaultStrategyPack()
 	firstID := ""
@@ -106,22 +167,23 @@ func defaultConfig() AppConfig {
 		firstID = pack.Strategies[0].ID
 	}
 	return AppConfig{
-		ListenAddr:       "127.0.0.1:10808",
-		AutoPort:         true,
-		AutoSystemProxy:  true,
-		WinwsEnabled:     true,
-		WinwsStrategyID:  firstID,
-		UpdateURL:        DefaultUpdateManifestURL,
-		AutoCheckUpdates: true,
-		WorkerMode:       "off",
-		CustomWorkerURL:  "",
-		WorkerUUID:       generateUUID(),
-		WorkerPath:       generateSecretPath(),
-		WorkerIP:         "",
-		WorkerFrag:       false,
-		VlessLink:        "",
-		Tier2Proxy:       "",
-		CacheFile:        "routes.json",
+		ListenAddr:         "127.0.0.1:10808",
+		AutoPort:           true,
+		AutoSystemProxy:    true,
+		Tier1CustomDomains: []string{},
+		WinwsEnabled:       true,
+		WinwsStrategyID:    firstID,
+		UpdateURL:          DefaultUpdateManifestURL,
+		AutoCheckUpdates:   true,
+		WorkerMode:         "off",
+		CustomWorkerURL:    "",
+		WorkerUUID:         generateUUID(),
+		WorkerPath:         generateSecretPath(),
+		WorkerIP:           "",
+		WorkerFrag:         false,
+		VlessLink:          "",
+		Tier2Proxy:         "",
+		CacheFile:          "routes.json",
 	}
 }
 
@@ -133,6 +195,7 @@ func newApp(cfgPath string) *App {
 		cfg.WorkerUUID = ""
 		cfg.WorkerPath = ""
 		_ = json.Unmarshal(data, &cfg)
+		cfg.Tier1CustomDomains = cleanDomainList(cfg.Tier1CustomDomains)
 		if cfg.WinwsStrategyID == "" && len(pack.Strategies) > 0 {
 			cfg.WinwsStrategyID = pack.Strategies[0].ID
 		}
@@ -157,6 +220,13 @@ func (a *App) saveConfigLocked() {
 	if out, err := json.MarshalIndent(a.cfg, "", "  "); err == nil {
 		_ = os.WriteFile(a.cfgPath, out, 0644)
 	}
+}
+
+func (a *App) allTier1DomainsLocked() []string {
+	merged := make([]string, 0, len(a.pack.Tier1Domains)+len(a.cfg.Tier1CustomDomains))
+	merged = append(merged, a.pack.Tier1Domains...)
+	merged = append(merged, a.cfg.Tier1CustomDomains...)
+	return cleanDomainList(merged)
 }
 
 func (a *App) findStrategyLocked(id string) Strategy {
@@ -216,6 +286,61 @@ func (a *App) activeWorkerURL(cfg AppConfig) string {
 	return u.String()
 }
 
+func (a *App) buildPACScript() string {
+	a.mu.Lock()
+	eng := a.eng
+	tun := a.tun
+	cfg := a.cfg
+	tier1 := a.allTier1DomainsLocked()
+	a.mu.Unlock()
+
+	if eng == nil || !eng.IsRunning() || eng.ActualAddr() == "" {
+		return "function FindProxyForURL(url, host) { return \"DIRECT\"; }\n"
+	}
+
+	proxyAddr := eng.ActualAddr()
+	hasExternal := (tun != nil && (tun.HasWorker() || tun.VlessProxyAddr() != "")) || strings.TrimSpace(cfg.Tier2Proxy) != ""
+
+	var routed []string
+	routed = append(routed, tier1...)
+	if hasExternal {
+		routed = append(routed, pacGeoDomains...)
+	}
+	routed = cleanDomainList(routed)
+
+	domainsJSON, _ := json.Marshal(routed)
+	prefixes := []string{}
+	if hasExternal {
+		prefixes = pacTelegramIPPrefixes
+	}
+	prefixesJSON, _ := json.Marshal(prefixes)
+
+	return fmt.Sprintf(`function FindProxyForURL(url, host) {
+  var h = (host || "").toLowerCase();
+  if (!h || isPlainHostName(h) || h === "localhost" || h === "127.0.0.1" || h === "::1") {
+    return "DIRECT";
+  }
+  if (shExpMatch(h, "*.ru") || shExpMatch(h, "*.xn--p1ai") || h === "workers.dev" || shExpMatch(h, "*.workers.dev")) {
+    return "DIRECT";
+  }
+  var domains = %s;
+  for (var i = 0; i < domains.length; i++) {
+    var d = domains[i];
+    if (h === d || dnsDomainIs(h, "." + d)) {
+      return "PROXY %s; DIRECT";
+    }
+  }
+  var ipPrefixes = %s;
+  for (var j = 0; j < ipPrefixes.length; j++) {
+    if (h.indexOf(ipPrefixes[j]) === 0) {
+      return "PROXY %s; DIRECT";
+    }
+  }
+  return "DIRECT";
+}
+`, string(domainsJSON), proxyAddr, string(prefixesJSON), proxyAddr)
+}
+
 func (a *App) StartEngine() {
 	a.mu.Lock()
 	if a.eng != nil && a.eng.IsRunning() {
@@ -224,12 +349,13 @@ func (a *App) StartEngine() {
 	}
 	cfg := a.cfg
 	strat := a.findStrategyLocked(cfg.WinwsStrategyID)
+	tier1Domains := a.allTier1DomainsLocked()
 	a.mu.Unlock()
 
 	winwsActive := false
 	if cfg.WinwsEnabled && strat.ID != "" {
-		if err := a.winws.Start(strat); err != nil {
-			log.Printf("[Kirill] winws не запущен: %v", err)
+		if err := a.winws.Start(strat, tier1Domains); err != nil {
+			log.Printf("[Kirill] Tier 2 (winws) не запущен: %v", err)
 		} else {
 			winwsActive = true
 		}
@@ -245,30 +371,34 @@ func (a *App) StartEngine() {
 	a.tun = tun
 	if tunErr != nil {
 		a.tunErr = tunErr.Error()
-		log.Printf("[Kirill] Ошибка Tier 2: %v", tunErr)
+		log.Printf("[Kirill] Ошибка Tier 3/4: %v", tunErr)
 	} else {
 		a.tunErr = ""
 	}
 
-	needSysProxy := cfg.AutoSystemProxy && (tun.HasWorker() || tun.VlessProxyAddr() != "" || cfg.Tier2Proxy != "" || !winwsActive)
-
 	engCfg := engine.Config{
-		ListenAddr:  cfg.ListenAddr,
-		AutoPort:    cfg.AutoPort,
-		WinwsActive: winwsActive,
-		WorkerProxy: tun.WorkerProxyAddr(),
-		VlessProxy:  tun.VlessProxyAddr(),
-		Tier2Proxy:  cfg.Tier2Proxy,
-		CachePath:   cfg.CacheFile,
+		ListenAddr:   cfg.ListenAddr,
+		AutoPort:     cfg.AutoPort,
+		WinwsActive:  winwsActive,
+		Tier1Domains: tier1Domains,
+		WorkerProxy:  tun.WorkerProxyAddr(),
+		VlessProxy:   tun.VlessProxyAddr(),
+		Tier2Proxy:   cfg.Tier2Proxy,
+		CachePath:    cfg.CacheFile,
 		OnReady: func(addr string) {
 			a.mu.Lock()
-			defer a.mu.Unlock()
-			if needSysProxy {
-				enableSystemProxy(addr)
-				a.proxyEnabled = true
+			usePAC := a.cfg.AutoSystemProxy
+			a.pacVersion++
+			ver := a.pacVersion
+			a.pacActive = usePAC
+			a.mu.Unlock()
+
+			disableSystemProxy()
+			if usePAC {
+				pacURL := fmt.Sprintf("http://%s/proxy.pac?v=%d", uiAddr, ver)
+				enableSystemPAC(pacURL)
 			} else {
-				disableSystemProxy()
-				a.proxyEnabled = false
+				disableSystemPAC()
 			}
 		},
 	}
@@ -294,11 +424,11 @@ func (a *App) StopEngine() {
 	eng := a.eng
 	tun := a.tun
 	a.tun = nil
-	if a.proxyEnabled {
-		disableSystemProxy()
-		a.proxyEnabled = false
-	}
+	a.pacActive = false
 	a.mu.Unlock()
+
+	disableSystemProxy()
+	disableSystemPAC()
 
 	if eng != nil {
 		_ = eng.Stop()
@@ -360,15 +490,22 @@ func main() {
 		_, _ = w.Write(uiHTML)
 	})
 
+	mux.HandleFunc("/proxy.pac", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ns-proxy-autoconfig; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		_, _ = w.Write([]byte(app.buildPACScript()))
+	})
+
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		app.mu.Lock()
 		eng := app.eng
 		tun := app.tun
 		tunErr := app.tunErr
 		cfg := app.cfg
-		sysProxy := app.proxyEnabled
+		pacActive := app.pacActive
 		pack := app.pack
 		upd := app.lastUpdate
+		tier1All := app.allTier1DomainsLocked()
 		app.mu.Unlock()
 
 		wRun, wID, wName, wErr, isAdmin, wScan := app.winws.Status()
@@ -406,9 +543,9 @@ func main() {
 		errText := tunErr
 		if tun != nil {
 			if tun.WorkerError() != "" {
-				errText = "Worker: " + tun.WorkerError()
+				errText = "Tier 3 (Worker): " + tun.WorkerError()
 			} else if tun.VlessError() != "" {
-				errText = "VLESS: " + tun.VlessError()
+				errText = "Tier 4 (VLESS): " + tun.VlessError()
 			}
 		}
 
@@ -425,30 +562,99 @@ func main() {
 			}
 		}
 
+		tier1Status := "Отключён"
+		if running {
+			if pacActive {
+				tier1Status = fmt.Sprintf("Активен (%d сайтов)", len(tier1All))
+			} else {
+				tier1Status = "Без PAC"
+			}
+		}
+
 		resp := map[string]any{
-			"version":          Version,
-			"running":          running,
-			"listen_addr":      addr,
-			"sys_proxy":        sysProxy,
-			"is_admin":         isAdmin,
-			"winws_enabled":    cfg.WinwsEnabled,
-			"winws_running":    wRun,
-			"winws_status":     winwsStatus,
-			"winws_strategy":   wName,
-			"winws_id":         wID,
-			"winws_error":      wErr,
-			"winws_scanning":   wScan,
-			"strat_version":    pack.Version,
-			"strategies":       pack.Strategies,
-			"worker_status":    workerStatus,
-			"vless_status":     vlessStatus,
-			"tier2_error":      errText,
-			"has_active_tier2": workerActive || vlessActive || cfg.Tier2Proxy != "",
-			"update_info":      upd,
-			"logs":             logs,
+			"version":              Version,
+			"running":              running,
+			"listen_addr":          addr,
+			"pac_active":           pacActive,
+			"is_admin":             isAdmin,
+			"tier1_status":         tier1Status,
+			"tier1_domains":        tier1All,
+			"tier1_builtin":        pack.Tier1Domains,
+			"winws_enabled":        cfg.WinwsEnabled,
+			"winws_running":        wRun,
+			"winws_status":         winwsStatus,
+			"winws_strategy":       wName,
+			"winws_id":             wID,
+			"winws_error":          wErr,
+			"winws_scanning":       wScan,
+			"strat_version":        pack.Version,
+			"strategies":           pack.Strategies,
+			"worker_status":        workerStatus,
+			"vless_status":         vlessStatus,
+			"tier2_error":          errText,
+			"has_external_tunnels": workerActive || vlessActive || cfg.Tier2Proxy != "",
+			"update_info":          upd,
+			"logs":                 logs,
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
+	})
+
+	mux.HandleFunc("/api/test-tier1", func(w http.ResponseWriter, r *http.Request) {
+		app.mu.Lock()
+		eng := app.eng
+		app.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		if eng == nil || !eng.IsRunning() || eng.ActualAddr() == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":     false,
+				"report": "Локальный шлюз Tier 1 не запущен. Нажмите «Подключить» на Главной.",
+			})
+			return
+		}
+
+		proxyURL, _ := url.Parse("http://" + eng.ActualAddr())
+		client := &http.Client{
+			Timeout: 8 * time.Second,
+			Transport: &http.Transport{
+				Proxy:             http.ProxyURL(proxyURL),
+				DisableKeepAlives: true,
+			},
+		}
+
+		start := time.Now()
+		req, _ := http.NewRequest("GET", "https://rutracker.org/forum/index.php", nil)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":     false,
+				"report": fmt.Sprintf("Tier 1 -> RuTracker: ОШИБКА (%v)", err),
+			})
+			return
+		}
+		defer resp.Body.Close()
+
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 65536))
+		ms := time.Since(start).Milliseconds()
+		if len(data) >= 10240 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":     true,
+				"report": fmt.Sprintf("Tier 1 (desync.go) -> RuTracker: УСПЕХ! HTTP %d, получено %d КБ за %d мс", resp.StatusCode, len(data)/1024, ms),
+			})
+			return
+		}
+
+		errDetail := ""
+		if rerr != nil {
+			errDetail = " (" + rerr.Error() + ")"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":     false,
+			"report": fmt.Sprintf("Tier 1 -> RuTracker: получено слишком мало данных (%d байт, HTTP %d)%s", len(data), resp.StatusCode, errDetail),
+		})
 	})
 
 	mux.HandleFunc("/api/elevate", func(w http.ResponseWriter, r *http.Request) {
@@ -474,10 +680,11 @@ func main() {
 		}
 		app.mu.Lock()
 		strategies := append([]Strategy(nil), app.pack.Strategies...)
+		tier1Domains := app.allTier1DomainsLocked()
 		wasRunning := app.eng != nil && app.eng.IsRunning()
 		app.mu.Unlock()
 
-		best, report, ok := app.winws.AutoSelect(strategies)
+		best, report, ok := app.winws.AutoSelect(strategies, tier1Domains)
 		if ok && best.ID != "" {
 			app.mu.Lock()
 			app.cfg.WinwsEnabled = true
@@ -519,9 +726,14 @@ func main() {
 			http.Error(w, "нет новых стратегий для установки", http.StatusBadRequest)
 			return
 		}
+		t1 := upd.RemoteTier1Domains
+		if len(t1) == 0 {
+			t1 = app.pack.Tier1Domains
+		}
 		newPack := StrategyPack{
-			Version:    upd.RemoteStratVer,
-			Strategies: upd.RemoteStrategies,
+			Version:      upd.RemoteStratVer,
+			Strategies:   upd.RemoteStrategies,
+			Tier1Domains: cleanDomainList(t1),
 		}
 		if err := saveStrategyPack(strategiesFile, newPack); err != nil {
 			app.mu.Unlock()
@@ -603,7 +815,7 @@ func main() {
 		if workerURL == "" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"ok":     false,
-				"report": "Worker отключён или не настроен.",
+				"report": "Tier 3 (Worker) отключён или не настроен.",
 			})
 			return
 		}
@@ -718,20 +930,21 @@ func main() {
 		}
 		if r.Method == http.MethodPost {
 			var in struct {
-				WinwsEnabled     bool   `json:"winws_enabled"`
-				WinwsStrategyID  string `json:"winws_strategy_id"`
-				UpdateURL        string `json:"update_url"`
-				AutoCheckUpdates bool   `json:"auto_check_updates"`
-				WorkerMode       string `json:"worker_mode"`
-				CustomWorkerURL  string `json:"custom_worker_url"`
-				WorkerUUID       string `json:"worker_uuid"`
-				WorkerPath       string `json:"worker_path"`
-				WorkerIP         string `json:"worker_ip"`
-				WorkerFrag       bool   `json:"worker_frag"`
-				VlessLink        string `json:"vless_link"`
-				Tier2Proxy       string `json:"tier2_proxy"`
-				AutoSystemProxy  bool   `json:"auto_system_proxy"`
-				AutoPort         bool   `json:"auto_port"`
+				Tier1CustomDomains []string `json:"tier1_custom_domains"`
+				WinwsEnabled       bool     `json:"winws_enabled"`
+				WinwsStrategyID    string   `json:"winws_strategy_id"`
+				UpdateURL          string   `json:"update_url"`
+				AutoCheckUpdates   bool     `json:"auto_check_updates"`
+				WorkerMode         string   `json:"worker_mode"`
+				CustomWorkerURL    string   `json:"custom_worker_url"`
+				WorkerUUID         string   `json:"worker_uuid"`
+				WorkerPath         string   `json:"worker_path"`
+				WorkerIP           string   `json:"worker_ip"`
+				WorkerFrag         bool     `json:"worker_frag"`
+				VlessLink          string   `json:"vless_link"`
+				Tier2Proxy         string   `json:"tier2_proxy"`
+				AutoSystemProxy    bool     `json:"auto_system_proxy"`
+				AutoPort           bool     `json:"auto_port"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -739,6 +952,7 @@ func main() {
 			}
 			app.mu.Lock()
 			wasRunning := app.eng != nil && app.eng.IsRunning()
+			app.cfg.Tier1CustomDomains = cleanDomainList(in.Tier1CustomDomains)
 			app.cfg.WinwsEnabled = in.WinwsEnabled
 			if strings.TrimSpace(in.WinwsStrategyID) != "" {
 				app.cfg.WinwsStrategyID = strings.TrimSpace(in.WinwsStrategyID)
