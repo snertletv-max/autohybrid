@@ -24,6 +24,13 @@ import (
 
 var errDialFailed = errors.New("tcp dial failed")
 
+// Домены Cloudflare — всегда напрямую (без DPI-фрагментации и без петли в Worker).
+var forceDirectSuffixes = []string{
+	"cloudflare.com",
+	"workers.dev",
+	"cloudflareinsights.com",
+}
+
 // Домены с DPI-замедлением — пробуют локальный Tier 1.
 var forceDPISuffixes = []string{
 	"youtube.com",
@@ -62,7 +69,7 @@ var forceWorkerFirstSuffixes = []string{
 	"fbcdn.net",
 }
 
-// Прямые IP-подсети Telegram — приоритетно идут в VLESS (Tier 2b), т.к. Workers ограничивают сырые IP.
+// Прямые IP-подсети Telegram — приоритетно идут в VLESS (Tier 2b).
 var forceVlessFirstIPPrefixes = []string{
 	"149.154.",
 	"91.108.",
@@ -82,9 +89,9 @@ type LogEntry struct {
 type Config struct {
 	ListenAddr  string
 	AutoPort    bool
-	WorkerProxy string // Tier 2a: локальный шлюз встроенного Xray (Cloudflare Worker)
-	VlessProxy  string // Tier 2b: локальный шлюз встроенного Xray (VLESS Reality)
-	Tier2Proxy  string // Опционально: ручной HTTP-прокси
+	WorkerProxy string
+	VlessProxy  string
+	Tier2Proxy  string
 	CachePath   string
 	OnReady     func(addr string)
 }
@@ -439,6 +446,19 @@ func (e *Engine) cacheSet(key string, tier cache.Tier) {
 }
 
 func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, clientHello []byte) (net.Conn, []byte, cache.Tier, error) {
+	// 0. Домены Cloudflare — всегда напрямую (или через VLESS, но никогда через DPI или Worker)
+	if matchesSuffix(domain, forceDirectSuffixes) {
+		if conn, resp, err := e.tryTier(cache.TierDirect, host, clientHello); err == nil {
+			return conn, resp, cache.TierDirect, nil
+		}
+		if e.vlessOrFallbackAddr() != "" {
+			if conn, resp, err := e.tryTier(cache.TierVless, host, clientHello); err == nil {
+				return conn, resp, cache.TierVless, nil
+			}
+		}
+		return nil, nil, cache.TierDirect, errors.New("ошибка прямого доступа к Cloudflare")
+	}
+
 	// 0a. Прямые IP Telegram — сначала VLESS, затем Worker
 	if needsVlessFirst(hostOnly) {
 		if e.hasAnyTier2() {
@@ -453,7 +473,6 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		if err == nil {
 			return conn, resp, tier, nil
 		}
-		// Если оба не сработали, для YouTube пробуем локальный DPI как последний шанс
 		if matchesSuffix(domain, forceDPISuffixes) {
 			if c1, r1, err1 := e.tryTier(cache.TierDPI, host, clientHello); err1 == nil {
 				return c1, r1, cache.TierDPI, nil
@@ -462,7 +481,7 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		return nil, nil, tier, err
 	}
 
-	// 1. Домены с DPI-замедлением (YouTube, Discord) — сразу Tier 1, при отказе Tier 2
+	// 1. Домены с DPI-замедлением — сразу Tier 1, при отказе Tier 2
 	if matchesSuffix(domain, forceDPISuffixes) {
 		if conn, resp, err := e.tryTier(cache.TierDPI, host, clientHello); err == nil {
 			return conn, resp, cache.TierDPI, nil
@@ -479,7 +498,6 @@ func (e *Engine) connectWithEscalation(host, hostOnly, domain, cacheKey string, 
 		if err == nil {
 			return conn, resp, tier, nil
 		}
-		// Если в кэше был Worker и он не справился — сразу пробуем VLESS
 		if tier == cache.TierWorker && e.vlessOrFallbackAddr() != "" {
 			if c2, r2, err2 := e.tryTier(cache.TierVless, host, clientHello); err2 == nil {
 				e.cacheSet(cacheKey, cache.TierVless)
