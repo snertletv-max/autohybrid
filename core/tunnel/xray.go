@@ -60,6 +60,10 @@ func (m *Manager) Close() {
 }
 
 func Start(workerURL, vlessLink string) (*Manager, error) {
+	return StartWithLog(workerURL, vlessLink, "")
+}
+
+func StartWithLog(workerURL, vlessLink, logPath string) (*Manager, error) {
 	mgr := &Manager{}
 	workerURL = strings.TrimSpace(workerURL)
 	vlessLink = strings.TrimSpace(vlessLink)
@@ -72,6 +76,7 @@ func Start(workerURL, vlessLink string) (*Manager, error) {
 	var outbounds []map[string]any
 	var rules []map[string]any
 	var reserved []net.Listener
+	needFrag := false
 
 	releaseReserved := func() {
 		for _, ln := range reserved {
@@ -80,9 +85,9 @@ func Start(workerURL, vlessLink string) (*Manager, error) {
 		reserved = nil
 	}
 
-	// 1. Tier 2a — Cloudflare Worker (VLESS over WebSocket + TLS)
+	// 1. Tier 2a — Cloudflare Worker (VLESS over WebSocket + TLS с обходом DPI)
 	if workerURL != "" {
-		out, err := buildWorkerOutbound(workerURL, "out-worker")
+		out, useFrag, err := buildWorkerOutbound(workerURL, "out-worker")
 		if err != nil {
 			mgr.workerErr = err.Error()
 		} else {
@@ -100,6 +105,9 @@ func Start(workerURL, vlessLink string) (*Manager, error) {
 					"settings": map[string]any{},
 				})
 				outbounds = append(outbounds, out)
+				if useFrag {
+					needFrag = true
+				}
 				rules = append(rules, map[string]any{
 					"type":        "field",
 					"inboundTag":  []string{"in-worker"},
@@ -143,11 +151,36 @@ func Start(workerURL, vlessLink string) (*Manager, error) {
 		return mgr, nil
 	}
 
-	rawCfg := map[string]any{
-		"log": map[string]any{
+	// Фрагментатор TLS ClientHello для обхода блокировки workers.dev на ТСПУ
+	if needFrag {
+		outbounds = append(outbounds, map[string]any{
+			"tag":      "frag",
+			"protocol": "freedom",
+			"settings": map[string]any{
+				"fragment": map[string]any{
+					"packets":  "tlshello",
+					"length":   "10-20",
+					"interval": "5-10",
+				},
+			},
+			"streamSettings": map[string]any{
+				"sockopt": map[string]any{
+					"tcpNoDelay": true,
+				},
+			},
+		})
+	}
+
+	logCfg := map[string]any{"loglevel": "none"}
+	if logPath != "" {
+		logCfg = map[string]any{
 			"loglevel": "warning",
-			"error":    "xray.log",
-		},
+			"error":    logPath,
+		}
+	}
+
+	rawCfg := map[string]any{
+		"log":       logCfg,
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
 		"routing": map[string]any{
@@ -198,9 +231,10 @@ func reserveLocalPort() (net.Listener, int, error) {
 	return ln, addr.Port, nil
 }
 
-func buildWorkerOutbound(rawURL, tag string) (map[string]any, error) {
+func buildWorkerOutbound(rawURL, tag string) (map[string]any, bool, error) {
 	if strings.HasPrefix(strings.ToLower(rawURL), "vless://") {
-		return parseVlessOutbound(rawURL, tag)
+		out, err := parseVlessOutbound(rawURL, tag)
+		return out, false, err
 	}
 
 	normalized := rawURL
@@ -209,7 +243,7 @@ func buildWorkerOutbound(rawURL, tag string) (map[string]any, error) {
 	}
 	u, err := url.Parse(normalized)
 	if err != nil || u.Hostname() == "" {
-		return nil, errors.New("некорректный адрес Worker (нужен https://имя.логин.workers.dev)")
+		return nil, false, errors.New("некорректный адрес Worker (нужен https://имя.логин.workers.dev)")
 	}
 
 	host := u.Hostname()
@@ -218,6 +252,11 @@ func buildWorkerOutbound(rawURL, tag string) (map[string]any, error) {
 		if p, perr := strconv.Atoi(u.Port()); perr == nil && p > 0 {
 			port = p
 		}
+	}
+
+	connectAddr := strings.TrimSpace(u.Query().Get("ip"))
+	if connectAddr == "" {
+		connectAddr = host
 	}
 
 	uuid := u.Query().Get("uuid")
@@ -235,7 +274,7 @@ func buildWorkerOutbound(rawURL, tag string) (map[string]any, error) {
 		"settings": map[string]any{
 			"vnext": []map[string]any{
 				{
-					"address": host,
+					"address": connectAddr,
 					"port":    port,
 					"users": []map[string]any{
 						{
@@ -249,6 +288,9 @@ func buildWorkerOutbound(rawURL, tag string) (map[string]any, error) {
 		"streamSettings": map[string]any{
 			"network":  "ws",
 			"security": "tls",
+			"sockopt": map[string]any{
+				"dialerProxy": "frag",
+			},
 			"tlsSettings": map[string]any{
 				"serverName":  host,
 				"fingerprint": "chrome",
@@ -261,7 +303,7 @@ func buildWorkerOutbound(rawURL, tag string) (map[string]any, error) {
 				},
 			},
 		},
-	}, nil
+	}, true, nil
 }
 
 func parseVlessOutbound(link, tag string) (map[string]any, error) {
